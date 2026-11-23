@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Icon } from '../components/PageHeader';
 import CoverImage from '../components/CoverImage';
 import EmptyState from '../components/EmptyState';
 import GlassModal from '../components/GlassModal';
 import WorkForm from '../components/WorkForm';
 import { launchGame, openExternal } from '../lib/api';
 import { useAutoTimerState } from '../lib/autoTimer';
-import { CATEGORY_COLORS, CATEGORY_LABELS, SEASON_LABELS, SOURCE_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
+import { CATEGORY_COLORS, CATEGORY_LABELS, progressUnit, SEASON_LABELS, SOURCE_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
 import { deleteWork, formatMinutes, getWork, listActivityByWork, listPlaySessions, onWorksChanged } from '../lib/db';
 import type { ActivityEntry, LinkItem, PlaySession, Work } from '../types';
 
@@ -21,7 +22,7 @@ function parseLinks(raw: string): LinkItem[] {
 }
 
 function progressText(w: Work): string {
-  const unit = w.category === 'anime' ? '集' : w.category === 'galgame' ? '路线' : '卷';
+  const unit = progressUnit(w);
   const total = w.total_count != null ? `${w.total_count} ${unit}` : '未知';
   const cur = w.current_count != null ? `${w.current_count} ${unit}` : '—';
   return `${cur} / ${total}`;
@@ -62,8 +63,10 @@ export default function DetailPage() {
   const navigate = useNavigate();
   const workId = Number(id);
   const [work, setWork] = useState<Work | null>(null);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
+  const [editSnapshot, setEditSnapshot] = useState<Work | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [sessions, setSessions] = useState<PlaySession[]>([]);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
@@ -74,20 +77,21 @@ export default function DetailPage() {
   const autoStart = work ? (autoState.timers[work.id] ?? null) : null;
 
   const refresh = useCallback(async () => {
-    setLoading(true);
     try {
       const w = await getWork(workId);
       setWork(w);
+      setError('');
       setSessions(await listPlaySessions(workId, 8));
       setActivity(await listActivityByWork(workId, 5));
     } catch (e) {
-      console.error('加载失败', e);
+      setError(String(e));
     } finally {
       setLoading(false);
     }
   }, [workId]);
 
   useEffect(() => {
+    setLoading(true);
     void refresh();
     return onWorksChanged(() => void refresh());
   }, [refresh]);
@@ -101,7 +105,8 @@ export default function DetailPage() {
   }, [autoStart]);
 
   const remove = async () => {
-    await deleteWork(workId);
+    if (!work) return;
+    await deleteWork(workId, work);
     navigate('/');
   };
 
@@ -119,8 +124,9 @@ export default function DetailPage() {
 
   if (!work) {
     return (
-      <div className="page">
-        <EmptyState icon="🚫" title="作品不存在或已被删除">
+      <div className="page workspace-page detail-page">
+        <EmptyState icon={<Icon name="library" size={28} />} title={error ? '作品加载失败' : '作品不存在或已被删除'} desc={error || undefined}>
+          {error && <button className="btn ghost" onClick={() => void refresh()}>重试</button>}
           <button className="btn primary" onClick={() => navigate('/')}>返回首页</button>
         </EmptyState>
       </div>
@@ -137,31 +143,33 @@ export default function DetailPage() {
   const playtime = work.playtime_minutes ?? 0;
 
   return (
-    <div className="page">
-      <button className="btn ghost back-btn" onClick={() => navigate(-1)}>← 返回</button>
-      <div className="detail-card glass">
-        <div className="detail-cover">
-          <CoverImage src={work.cover_path} fallbackUrl={work.cover_url} category={work.category} title={work.title} className="cover-img" />
-        </div>
-        <div className="detail-main">
-          <div className="detail-head">
-            <h1>{work.title}</h1>
-            <div className="detail-actions">
+    <div className="page workspace-page detail-page">
+      <div className="detail-toolbar"><button className="btn ghost back-btn" onClick={() => navigate(-1)}><Icon name="arrow" size={17} />返回</button>            <div className="detail-actions">
               {work.category === 'galgame' && work.game_path && (
                 <button className="btn primary" onClick={() => void launch()}>▶ 启动游戏</button>
               )}
-              <button className="btn ghost" onClick={() => setEditOpen(true)}>编辑</button>
+              <button className="btn ghost" onClick={() => { setEditSnapshot(work); setEditOpen(true); }}>编辑</button>
               <button className="btn danger" onClick={() => setConfirmOpen(true)}>删除</button>
-            </div>
+            </div></div>
+      <div className="detail-card glass">
+        <aside className="detail-aside"><div className="detail-cover">
+          <CoverImage src={work.cover_path} fallbackUrl={work.cover_url} category={work.category} title={work.title} className="cover-img" />
+        </div><div className="detail-cover-caption"><span>{CATEGORY_LABELS[work.category]}</span><span>{work.year ?? '年份未知'}</span></div>
+          <div className="detail-reading-progress"><span>记录进度<strong>{progressText(work)}</strong></span>{work.total_count != null && work.total_count > 0 && <progress aria-label="作品完成进度" value={Math.min(work.current_count ?? 0, work.total_count)} max={work.total_count} />}</div>
+        </aside>
+        <div className="detail-main">
+          <div className="detail-head">
+            <h1>{work.title}</h1>
+
           </div>
 
           {launchMsg && <div className="msg msg-error">{launchMsg}</div>}
 
-          <div className="badge-row">
+          <div className="badge-row detail-badges">
             <span className="chip chip-static" style={{ color: categoryColor, borderColor: categoryColor }}>
               {CATEGORY_LABELS[work.category]}
             </span>
-            <span className="chip chip-static" style={{ background: STATUS_COLORS[work.status], color: '#fff', borderColor: 'transparent' }}>
+            <span className="chip chip-static" style={{ background: STATUS_COLORS[work.status], color: '#122136', borderColor: 'transparent' }}>
               {STATUS_LABELS[work.status]}
             </span>
             <span className="chip chip-static">{SOURCE_LABELS[work.source] ?? work.source}</span>
@@ -209,8 +217,8 @@ export default function DetailPage() {
           </div>
 
           <section className="detail-section">
-            <h2>简介</h2>
-            <p className="detail-text">{work.synopsis || '暂无简介'}</p>
+            <h2>作品简介</h2>
+            {work.synopsis && work.synopsis.length > 360 ? <details className="synopsis-expand"><summary><span className="synopsis-excerpt">{work.synopsis.slice(0, 160)}…</span><span className="text-button">展开完整简介</span></summary><p className="detail-text">{work.synopsis}</p></details> : <p className="detail-text">{work.synopsis || '暂无简介'}</p>}
           </section>
 
           {tags.length > 0 && (
@@ -318,7 +326,7 @@ export default function DetailPage() {
 
       <WorkForm
         open={editOpen}
-        work={work}
+        work={editSnapshot ?? work}
         onClose={() => setEditOpen(false)}
         onSaved={() => {
           setEditOpen(false);

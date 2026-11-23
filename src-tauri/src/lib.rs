@@ -2,8 +2,18 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::Manager;
 
-const UA_BANGUMI: &str = "acg-tracker/0.3.0 (personal anime tracker)";
-const UA_VNDB: &str = "acg-tracker/0.3.0 (personal galgame tracker)";
+mod storage;
+
+const UA_BANGUMI: &str = concat!(
+    "acg-tracker/",
+    env!("CARGO_PKG_VERSION"),
+    " (personal anime tracker)"
+);
+const UA_VNDB: &str = concat!(
+    "acg-tracker/",
+    env!("CARGO_PKG_VERSION"),
+    " (personal galgame tracker)"
+);
 const DEFAULT_BANGUMI: &str = "https://api.bgm.tv";
 const DEFAULT_VNDB: &str = "https://api.vndb.org";
 
@@ -68,7 +78,12 @@ fn resolve_data_dir(app: &tauri::AppHandle, custom: &str) -> std::path::PathBuf 
 fn parse_version(v: &str) -> (u64, u64, u64) {
     let s = v.trim().trim_start_matches('v');
     let parts: Vec<&str> = s.split('.').collect();
-    let get = |i: usize| parts.get(i).and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+    let get = |i: usize| {
+        parts
+            .get(i)
+            .and_then(|p| p.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
     (get(0), get(1), get(2))
 }
 
@@ -84,34 +99,11 @@ fn bootstrap_data_dir_from(cfg_dir: &std::path::Path) -> String {
     String::new()
 }
 
-/// 当前实际使用的数据库文件路径（引导文件指向自定义目录时优先）。
-fn current_db_path(app: &tauri::AppHandle) -> std::path::PathBuf {
-    let cfg = app.path().app_config_dir().unwrap_or_default();
-    let custom = bootstrap_data_dir_from(&cfg);
-    if !custom.is_empty() {
-        let p = std::path::PathBuf::from(&custom).join("acg.db");
-        if p.exists() {
-            return p;
-        }
-    }
-    cfg.join("acg.db")
-}
-
-fn current_covers_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
-    let cfg = app.path().app_config_dir().unwrap_or_default();
-    let custom = bootstrap_data_dir_from(&cfg);
-    let base = if custom.is_empty() {
-        app.path().app_data_dir().unwrap_or(cfg)
-    } else {
-        std::path::PathBuf::from(&custom)
-    };
-    base.join("covers")
-}
-
 /// 根据代理模式创建客户端：
 /// - auto：使用系统代理（Clash 等）
 /// - custom：使用自定义代理地址
 /// - direct：直连
+///
 /// 无论哪种模式，都会附带一个直连客户端作为失败回退。
 fn make_clients(
     proxy_mode: &str,
@@ -131,8 +123,7 @@ fn make_clients(
             if url.is_empty() {
                 None
             } else {
-                let proxy =
-                    reqwest::Proxy::all(url).map_err(|e| format!("代理地址无效: {e}"))?;
+                let proxy = reqwest::Proxy::all(url).map_err(|e| format!("代理地址无效: {e}"))?;
                 Some(
                     reqwest::Client::builder()
                         .proxy(proxy)
@@ -159,9 +150,8 @@ async fn send_with_fallback(
 ) -> Result<reqwest::Response, String> {
     let (primary, direct) = make_clients(proxy_mode, proxy_url)?;
     if let Some(client) = &primary {
-        match build(client).send().await {
-            Ok(resp) => return Ok(resp),
-            Err(_) => {}
+        if let Ok(resp) = build(client).send().await {
+            return Ok(resp);
         }
     }
     build(&direct)
@@ -275,10 +265,25 @@ async fn search_bangumi(
 
         items.push(BangumiItem {
             id: it.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
-            name: it.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            name_cn: it.get("name_cn").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            summary: it.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            date: it.get("date").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            name: it
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            name_cn: it
+                .get("name_cn")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            summary: it
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            date: it
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
             image: extract_bangumi_image(&it),
             score,
             eps: it.get("eps").and_then(|v| v.as_i64()),
@@ -351,16 +356,30 @@ async fn search_vndb(
         let tag_names: Vec<String> = tags.into_iter().take(8).map(|(_, n)| n).collect();
 
         items.push(VndbItem {
-            id: it.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            title: it.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            released: it.get("released").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            id: it
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            title: it
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            released: it
+                .get("released")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
             image: it
                 .get("image")
                 .and_then(|v| v.get("url"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string()),
             rating: it.get("rating").and_then(|v| v.as_f64()),
-            description: it.get("description").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            description: it
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
             tags: tag_names,
         });
     }
@@ -399,7 +418,12 @@ async fn download_cover(
         .and_then(|mut segs| segs.next_back())
         .and_then(|name| name.rfind('.').map(|i| &name[i + 1..]))
         .map(|e| e.to_lowercase())
-        .filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp"))
+        .filter(|e| {
+            matches!(
+                e.as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp"
+            )
+        })
         .unwrap_or_else(|| "jpg".to_string());
 
     let nanos = std::time::SystemTime::now()
@@ -414,7 +438,11 @@ async fn download_cover(
 }
 
 #[tauri::command]
-fn save_background(app: tauri::AppHandle, source_path: String, data_dir: String) -> Result<String, String> {
+fn save_background(
+    app: tauri::AppHandle,
+    source_path: String,
+    data_dir: String,
+) -> Result<String, String> {
     let base = resolve_data_dir(&app, &data_dir);
     let bg_dir = base.join("backgrounds");
     std::fs::create_dir_all(&bg_dir).map_err(|e| format!("无法创建背景目录: {e}"))?;
@@ -451,148 +479,12 @@ fn save_background(app: tauri::AppHandle, source_path: String, data_dir: String)
     Ok(dest.to_string_lossy().into_owned())
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct BackupInfo {
-    pub name: String,
-    pub path: String,
-    pub size: u64,
-    pub modified: String,
-}
-
 #[tauri::command]
-fn list_backups(app: tauri::AppHandle, data_dir: String) -> Result<Vec<BackupInfo>, String> {
-    let base = resolve_data_dir(&app, &data_dir);
-    let backups_dir = base.join("backups");
-    if !backups_dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(&backups_dir).map_err(|e| e.to_string())? {
-        let Ok(e) = entry else { continue };
-        let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) != Some("db") {
-            continue;
-        }
-        let is_backup = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.starts_with("acg_"))
-            .unwrap_or(false);
-        if !is_backup {
-            continue;
-        }
-        let meta = e.metadata().map_err(|e| e.to_string())?;
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs().to_string())
-            .unwrap_or_default();
-        out.push(BackupInfo {
-            name: e.file_name().to_string_lossy().into_owned(),
-            path: p.to_string_lossy().into_owned(),
-            size: meta.len(),
-            modified,
-        });
-    }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
-    Ok(out)
-}
-
-#[tauri::command]
-fn restore_backup(app: tauri::AppHandle, backup_path: String, data_dir: String) -> Result<(), String> {
-    let base = resolve_data_dir(&app, &data_dir);
-    let backups_dir = base.join("backups");
-    let target = std::path::PathBuf::from(&backup_path);
-    if !target.exists() {
-        return Err("备份文件不存在".to_string());
-    }
-    let b = backups_dir.canonicalize().map_err(|e| e.to_string())?;
-    let t = target.canonicalize().map_err(|e| e.to_string())?;
-    if !t.starts_with(&b) {
-        return Err("只能恢复备份目录内的文件".to_string());
-    }
-    let db_path = base.join("acg.db");
-    for suffix in ["", "-wal", "-shm"] {
-        let p = std::path::PathBuf::from(format!("{}{}", db_path.to_string_lossy(), suffix));
-        if p.exists() {
-            let _ = std::fs::remove_file(&p);
-        }
-    }
-    std::fs::copy(&target, &db_path).map_err(|e| format!("恢复数据库失败: {e}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-fn delete_all_covers(app: tauri::AppHandle, data_dir: String) -> Result<u32, String> {
-    let base = resolve_data_dir(&app, &data_dir);
-    let covers_dir = base.join("covers");
-    if !covers_dir.exists() {
-        return Ok(0);
-    }
-    let mut count = 0;
-    for entry in std::fs::read_dir(&covers_dir).map_err(|e| e.to_string())? {
-        if let Ok(e) = entry {
-            if e.path().is_file() {
-                let _ = std::fs::remove_file(e.path());
-                count += 1;
-            }
-        }
-    }
-    Ok(count)
-}
-
-#[tauri::command]
-fn delete_cover_file(app: tauri::AppHandle, path: String, data_dir: String) -> Result<(), String> {
-    let base = resolve_data_dir(&app, &data_dir);
-    let covers_dir = base.join("covers");
-    if !covers_dir.exists() {
-        return Ok(());
-    }
-    let target = std::path::PathBuf::from(&path);
-    if !target.exists() {
-        return Ok(());
-    }
-    let covers_canon = covers_dir
-        .canonicalize()
-        .map_err(|e| format!("解析封面目录失败: {e}"))?;
-    let target_canon = target
-        .canonicalize()
-        .map_err(|e| format!("解析封面文件失败: {e}"))?;
-    if !target_canon.starts_with(&covers_canon) {
-        return Err("只能删除封面目录内的文件".to_string());
-    }
-    std::fs::remove_file(&target_canon).map_err(|e| format!("删除封面文件失败: {e}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-fn delete_background(app: tauri::AppHandle, path: String, data_dir: String) -> Result<(), String> {
-    let base = resolve_data_dir(&app, &data_dir);
-    let bg_dir = base.join("backgrounds");
-    if !bg_dir.exists() {
-        return Ok(());
-    }
-    let target = std::path::PathBuf::from(&path);
-    if !target.exists() {
-        return Ok(());
-    }
-    let bg_canon = bg_dir
-        .canonicalize()
-        .map_err(|e| format!("解析背景目录失败: {e}"))?;
-    let target_canon = target
-        .canonicalize()
-        .map_err(|e| format!("解析背景文件失败: {e}"))?;
-    if !target_canon.starts_with(&bg_canon) {
-        return Err("只能删除背景目录内的文件".to_string());
-    }
-    std::fs::remove_file(&target_canon).map_err(|e| format!("删除背景图片失败: {e}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-fn save_cover(app: tauri::AppHandle, source_path: String, data_dir: String) -> Result<String, String> {
+fn save_cover(
+    app: tauri::AppHandle,
+    source_path: String,
+    data_dir: String,
+) -> Result<String, String> {
     let covers_dir = resolve_data_dir(&app, &data_dir).join("covers");
     std::fs::create_dir_all(&covers_dir).map_err(|e| format!("无法创建封面目录: {e}"))?;
 
@@ -628,82 +520,12 @@ fn open_data_dir(app: tauri::AppHandle, data_dir: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-async fn backup_database(app: tauri::AppHandle, keep: u32, data_dir: String) -> Result<String, String> {
-    let base = resolve_data_dir(&app, &data_dir);
-    let db_path = base.join("acg.db");
-    let backups_dir = base.join("backups");
-    std::fs::create_dir_all(&backups_dir).map_err(|e| format!("无法创建备份目录: {e}"))?;
-
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    let dest = backups_dir.join(format!("acg_{}.db", nanos));
-    let target = dest.to_string_lossy().replace('\\', "/");
-
-    let opts = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(&db_path)
-        .create_if_missing(false);
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(opts)
-        .await
-        .map_err(|e| format!("打开数据库失败: {e}"))?;
-    sqlx::query(&format!("VACUUM INTO '{}'", target))
-        .execute(&pool)
-        .await
-        .map_err(|e| format!("备份失败: {e}"))?;
-    pool.close().await;
-
-    let keep = keep.max(1);
-    let mut files: Vec<_> = std::fs::read_dir(&backups_dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().and_then(|x| x.to_str()) == Some("db")
-                && p.file_name()
-                    .and_then(|x| x.to_str())
-                    .map(|n| n.starts_with("acg_"))
-                    .unwrap_or(false)
-        })
-        .collect();
-    files.sort_by_key(|p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_prefix("acg_"))
-            .and_then(|s| s.strip_suffix(".db"))
-            .and_then(|s| s.parse::<u128>().ok())
-            .unwrap_or(0)
-    });
-    for old in files.iter().take(files.len().saturating_sub(keep as usize)) {
-        let _ = std::fs::remove_file(old);
-    }
-
-    Ok(dest.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
 fn get_bootstrap_data_dir(app: tauri::AppHandle) -> Result<String, String> {
     let cfg = app
         .path()
         .app_config_dir()
         .map_err(|e| format!("无法获取应用配置目录: {e}"))?;
-    Ok(bootstrap_data_dir_from(&cfg))
-}
-
-#[tauri::command]
-fn set_bootstrap_data_dir(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let cfg = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("无法获取应用配置目录: {e}"))?;
-    std::fs::create_dir_all(&cfg).map_err(|e| format!("创建目录失败: {e}"))?;
-    let file = cfg.join("data_dir.json");
-    let payload = serde_json::json!({ "dataDir": path });
-    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-    std::fs::write(&file, text).map_err(|e| format!("写入引导文件失败: {e}"))?;
-    Ok(())
+    storage::bootstrap(&cfg)
 }
 
 #[derive(Serialize, Debug)]
@@ -713,56 +535,6 @@ pub struct UpdateCheck {
     pub html_url: String,
     pub published_at: String,
     pub is_newer: bool,
-}
-
-/// 把旧默认目录（%APPDATA%/com.acg.tracker）中的数据迁移到新的默认目录（程序目录/data）。
-#[tauri::command]
-async fn migrate_legacy_data(app: tauri::AppHandle) -> Result<(), String> {
-    let default_dir = default_data_dir(&app);
-    // 无论是否迁移，都确保默认数据目录存在（全新安装场景）
-    std::fs::create_dir_all(&default_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-    let old_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("无法获取旧数据目录: {e}"))?;
-    let new_db = default_dir.join("acg.db");
-    let old_db = old_dir.join("acg.db");
-    if new_db.exists() || !old_db.exists() {
-        return Ok(());
-    }
-
-    let dest = new_db.to_string_lossy().replace('\\', "/");
-    let opts = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(&old_db)
-        .create_if_missing(false);
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(opts)
-        .await
-        .map_err(|e| format!("打开旧数据库失败: {e}"))?;
-    sqlx::query(&format!("VACUUM INTO '{}'", dest))
-        .execute(&pool)
-        .await
-        .map_err(|e| format!("迁移数据库失败: {e}"))?;
-    pool.close().await;
-
-    for sub in ["covers", "backgrounds", "backups"] {
-        let src = old_dir.join(sub);
-        let dst = default_dir.join(sub);
-        if src.exists() && !dst.exists() {
-            std::fs::create_dir_all(&dst).map_err(|e| format!("创建目录失败: {e}"))?;
-            for entry in std::fs::read_dir(&src).map_err(|e| e.to_string())? {
-                if let Ok(e) = entry {
-                    let from = e.path();
-                    let to = dst.join(e.file_name());
-                    if from.is_file() && !to.exists() {
-                        let _ = std::fs::copy(&from, &to);
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -804,7 +576,8 @@ async fn check_update(current_version: String, feed_url: String) -> Result<Updat
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let is_newer = !latest_version.is_empty() && parse_version(&latest_version) > parse_version(&current_version);
+    let is_newer = !latest_version.is_empty()
+        && parse_version(&latest_version) > parse_version(&current_version);
 
     Ok(UpdateCheck {
         latest_version,
@@ -828,53 +601,6 @@ fn ensure_data_dir(app: tauri::AppHandle, dir: String) -> Result<(), String> {
     let d = resolve_data_dir(&app, &dir);
     std::fs::create_dir_all(&d).map_err(|e| format!("创建目录失败: {e}"))?;
     Ok(())
-}
-
-#[tauri::command]
-async fn migrate_data_dir(app: tauri::AppHandle, new_dir: String) -> Result<String, String> {
-    let target = std::path::PathBuf::from(new_dir.trim());
-    if target.as_os_str().is_empty() {
-        return Err("目录不能为空".to_string());
-    }
-    std::fs::create_dir_all(&target).map_err(|e| format!("创建目录失败: {e}"))?;
-
-    let target_db = target.join("acg.db");
-    if !target_db.exists() {
-        let src = current_db_path(&app);
-        if src.exists() {
-            let dest = target_db.to_string_lossy().replace('\\', "/");
-            let opts = sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&src)
-                .create_if_missing(false);
-            let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect_with(opts)
-                .await
-                .map_err(|e| format!("打开数据库失败: {e}"))?;
-            sqlx::query(&format!("VACUUM INTO '{}'", dest))
-                .execute(&pool)
-                .await
-                .map_err(|e| format!("迁移数据库失败: {e}"))?;
-            pool.close().await;
-        }
-    }
-
-    let src_covers = current_covers_dir(&app);
-    let dst_covers = target.join("covers");
-    if src_covers.exists() && !dst_covers.exists() {
-        std::fs::create_dir_all(&dst_covers).map_err(|e| format!("创建封面目录失败: {e}"))?;
-        for entry in std::fs::read_dir(&src_covers).map_err(|e| e.to_string())? {
-            if let Ok(e) = entry {
-                let from = e.path();
-                let to = dst_covers.join(e.file_name());
-                if from.is_file() && !to.exists() {
-                    let _ = std::fs::copy(&from, &to);
-                }
-            }
-        }
-    }
-
-    Ok(target.to_string_lossy().into_owned())
 }
 
 #[derive(Serialize, Debug)]
@@ -951,8 +677,16 @@ async fn fetch_bangumi_calendar(
                     .and_then(|v| v.as_f64());
                 items.push(CalendarItem {
                     id: it.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
-                    name: it.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    name_cn: it.get("name_cn").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    name: it
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    name_cn: it
+                        .get("name_cn")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
                     date: it
                         .get("date")
                         .or_else(|| it.get("air_date"))
@@ -1030,10 +764,25 @@ async fn fetch_bangumi_subject(
 
     Ok(BangumiItem {
         id: it.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
-        name: it.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        name_cn: it.get("name_cn").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        summary: it.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        date: it.get("date").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        name: it
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        name_cn: it
+            .get("name_cn")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        summary: it
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        date: it
+            .get("date")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
         image: extract_bangumi_image(&it),
         score,
         eps: it.get("eps").and_then(|v| v.as_i64()),
@@ -1054,6 +803,7 @@ fn launch_game(path: String) -> Result<(), String> {
         return Err("游戏文件不存在".to_string());
     }
     std::process::Command::new(p)
+        .current_dir(std::path::Path::new(p).parent().ok_or("游戏路径无父目录")?)
         .spawn()
         .map_err(|e| format!("启动失败: {e}"))?;
     Ok(())
@@ -1075,10 +825,14 @@ fn read_calendar_cache(app: tauri::AppHandle, data_dir: String) -> Result<Option
 }
 
 #[tauri::command]
-fn write_calendar_cache(app: tauri::AppHandle, data_dir: String, json: String) -> Result<(), String> {
+fn write_calendar_cache(
+    app: tauri::AppHandle,
+    data_dir: String,
+    json: String,
+) -> Result<(), String> {
     let dir = calendar_cache_dir(&app, &data_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建日历缓存目录: {e}"))?;
-    std::fs::write(dir.join("calendar.json"), json).map_err(|e| format!("写入日历缓存失败: {e}"))
+    storage::write_atomic(&dir.join("calendar.json"), json.as_bytes())
 }
 
 #[tauri::command]
@@ -1111,7 +865,12 @@ async fn download_calendar_cover(
         .and_then(|mut segs| segs.next_back())
         .and_then(|name| name.rfind('.').map(|i| &name[i + 1..]))
         .map(|e| e.to_lowercase())
-        .filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp"))
+        .filter(|e| {
+            matches!(
+                e.as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp"
+            )
+        })
         .unwrap_or_else(|| "jpg".to_string());
     let dest = covers_dir.join(format!("cal_{hash:x}.{ext}"));
     if dest.exists() {
@@ -1132,83 +891,123 @@ async fn download_calendar_cover(
     if bytes.len() > 15 * 1024 * 1024 {
         return Err("封面文件过大".to_string());
     }
-    std::fs::write(&dest, &bytes).map_err(|e| format!("保存日历封面失败: {e}"))?;
+    storage::write_atomic(&dest, &bytes)?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
-/// 枚举当前系统中所有正在运行的进程可执行文件名（小写；同时记录完整名与前 15 字符前缀，
-/// 兼容部分系统信息接口对镜像名的截断）。
-fn running_process_names() -> std::collections::HashSet<String> {
-    let mut set = std::collections::HashSet::new();
-    unsafe {
-        let snapshot = windows_sys::Win32::System::Diagnostics::ToolHelp::CreateToolhelp32Snapshot(
-            windows_sys::Win32::System::Diagnostics::ToolHelp::TH32CS_SNAPPROCESS,
-            0,
-        );
-        if snapshot == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-            return set;
-        }
-        let mut entry: windows_sys::Win32::System::Diagnostics::ToolHelp::PROCESSENTRY32W =
-            std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<
-            windows_sys::Win32::System::Diagnostics::ToolHelp::PROCESSENTRY32W,
-        >() as u32;
-        if windows_sys::Win32::System::Diagnostics::ToolHelp::Process32FirstW(snapshot, &mut entry) != 0
-        {
-            loop {
-                let raw: &[u16] = &entry.szExeFile;
-                let end = raw.iter().position(|&ch| ch == 0).unwrap_or(raw.len());
-                let name = String::from_utf16_lossy(&raw[..end]).to_lowercase();
-                if !name.is_empty() {
-                    set.insert(name.clone());
-                    let prefix: String = name.chars().take(15).collect();
-                    set.insert(prefix);
-                }
-                if windows_sys::Win32::System::Diagnostics::ToolHelp::Process32NextW(snapshot, &mut entry)
-                    == 0
-                {
-                    break;
-                }
-            }
-        }
-        windows_sys::Win32::Foundation::CloseHandle(snapshot);
-    }
-    set
+/// Detect by full executable path so unrelated Game.exe processes cannot accrue time.
+fn normalized_game_path(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| std::path::PathBuf::from(path))
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .to_lowercase()
 }
 
-/// 检测指定 exe 是否正在运行（按可执行文件名匹配，原生枚举，毫秒级）。
+fn detect_running_games(paths: &[String]) -> Result<Vec<bool>, String> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+                TH32CS_SNAPPROCESS,
+            },
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+    };
+    let desired: std::collections::HashSet<String> = paths
+        .iter()
+        .filter_map(|p| {
+            std::path::Path::new(p)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(str::to_lowercase)
+        })
+        .collect();
+    let mut processes: std::collections::HashMap<String, Vec<Option<String>>> =
+        std::collections::HashMap::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err("无法枚举进程，本轮未结算".into());
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snapshot, &mut entry) == 0 {
+            CloseHandle(snapshot);
+            return Err("无法读取进程快照，本轮未结算".into());
+        }
+        loop {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+            if desired.contains(&name) {
+                let process =
+                    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+                let image = if process.is_null() {
+                    None
+                } else {
+                    let mut buffer = vec![0u16; 32768];
+                    let mut size = buffer.len() as u32;
+                    let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size);
+                    CloseHandle(process);
+                    if ok != 0 {
+                        Some(normalized_game_path(&String::from_utf16_lossy(
+                            &buffer[..size as usize],
+                        )))
+                    } else {
+                        None
+                    }
+                };
+                processes.entry(name).or_default().push(image);
+            }
+            if Process32NextW(snapshot, &mut entry) == 0 {
+                break;
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    paths
+        .iter()
+        .map(|path| {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let expected = normalized_game_path(path);
+            let Some(candidates) = processes.get(&name) else {
+                return Ok(false);
+            };
+            if candidates.iter().any(|p| p.as_ref() == Some(&expected)) {
+                return Ok(true);
+            }
+            if candidates.iter().any(Option::is_none) {
+                return Err("无法核实同名游戏进程的完整路径，本轮未结算".into());
+            }
+            Ok(false)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 fn is_process_running(path: &str) -> bool {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("");
-    if name.is_empty() {
-        return false;
-    }
-    let needle = name.to_lowercase();
-    let running = running_process_names();
-    running.contains(&needle) || running.contains(&needle.chars().take(15).collect::<String>())
+    detect_running_games(&[path.to_string()])
+        .unwrap_or_default()
+        .first()
+        .copied()
+        .unwrap_or(false)
 }
 
 #[tauri::command]
-async fn games_running(paths: Vec<String>) -> Vec<bool> {
-    // 原生枚举一次即可，避免每轮为每个游戏 spawn 子进程而阻塞 GUI 主线程
-    let running = running_process_names();
-    paths
-        .iter()
-        .map(|p| {
-            let name = std::path::Path::new(p)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
-            if name.is_empty() {
-                return false;
-            }
-            let needle = name.to_lowercase();
-            running.contains(&needle) || running.contains(&needle.chars().take(15).collect::<String>())
-        })
-        .collect()
+async fn games_running(paths: Vec<String>) -> Result<Vec<bool>, String> {
+    detect_running_games(&paths)
 }
 
 /// 关闭行为是否为“最小化到托盘”（读取设置表中的 close_behavior）。
@@ -1246,15 +1045,16 @@ fn close_behavior_is_tray(app: &tauri::AppHandle) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_sql::Builder::default().build())
+        .manage(storage::Storage::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-
             if let Some(icon) = app.default_window_icon().cloned() {
-                let show_item = tauri::menu::MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-                let quit_item = tauri::menu::MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+                let show_item =
+                    tauri::menu::MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+                let quit_item =
+                    tauri::menu::MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
                 let menu = tauri::menu::Menu::with_items(app, &[&show_item, &quit_item])?;
                 let tray = tauri::tray::TrayIconBuilder::with_id("main-tray")
                     .icon(icon)
@@ -1290,7 +1090,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && close_behavior_is_tray(window.app_handle()) {
                     api.prevent_close();
@@ -1299,6 +1098,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            storage::storage_command,
             games_running,
             fetch_bangumi_calendar,
             fetch_bangumi_subject,
@@ -1312,22 +1112,13 @@ pub fn run() {
             download_cover,
             save_cover,
             save_background,
-            delete_background,
-            delete_cover_file,
             get_data_dir,
             open_data_dir,
-            backup_database,
             allow_asset_dir,
-            migrate_legacy_data,
-            list_backups,
-            restore_backup,
-            delete_all_covers,
             path_exists,
             check_update,
             get_bootstrap_data_dir,
-            set_bootstrap_data_dir,
             ensure_data_dir,
-            migrate_data_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1337,16 +1128,23 @@ pub fn run() {
 mod api_tests {
     use super::*;
 
-
     #[test]
     fn check_process_running() {
         let exe = std::env::current_exe().unwrap();
         let path = exe.to_string_lossy().to_string();
         assert!(is_process_running(&path), "当前测试进程应被检测为运行中");
-        assert!(!is_process_running(r"C:\nonexistent\not_running_xyz_12345.exe"));
+        let other = std::path::Path::new(r"C:\acg-not-running").join(exe.file_name().unwrap());
+        assert!(
+            !is_process_running(&other.to_string_lossy()),
+            "不同目录同名文件不能误判"
+        );
+        assert!(!is_process_running(
+            r"C:\nonexistent\not_running_xyz_12345.exe"
+        ));
     }
 
     #[tokio::test]
+    #[ignore = "live API integration: requires network; errors must fail the test"]
     async fn check_calendar() {
         let (pm, pu) = ("auto".to_string(), String::new());
         match fetch_bangumi_calendar("https://api.bgm.tv".to_string(), pm, pu).await {
@@ -1354,15 +1152,19 @@ mod api_tests {
                 "CALENDAR OK days={} items={} first={:?}",
                 v.len(),
                 v.iter().map(|d| d.items.len()).sum::<usize>(),
-                v.first()
-                    .and_then(|d| d.items.first())
-                    .map(|x| (x.id, x.name_cn.clone(), x.eps, x.image.clone()))
+                v.first().and_then(|d| d.items.first()).map(|x| (
+                    x.id,
+                    x.name_cn.clone(),
+                    x.eps,
+                    x.image.clone()
+                ))
             ),
-            Err(e) => println!("CALENDAR ERR {e}"),
+            Err(e) => panic!("CALENDAR ERR {e}"),
         }
     }
 
     #[tokio::test]
+    #[ignore = "live API integration: requires network; errors must fail the test"]
     async fn check_subject() {
         let (pm, pu) = ("auto".to_string(), String::new());
         match fetch_bangumi_subject(7, "https://api.bgm.tv".to_string(), pm, pu).await {
@@ -1370,11 +1172,12 @@ mod api_tests {
                 "SUBJECT OK id={} name={:?} eps={:?} img={:?}",
                 x.id, x.name_cn, x.total_episodes, x.image
             ),
-            Err(e) => println!("SUBJECT ERR {e}"),
+            Err(e) => panic!("SUBJECT ERR {e}"),
         }
     }
 
     #[tokio::test]
+    #[ignore = "live API integration: requires network; errors must fail the test"]
     async fn check_bangumi() {
         let (pm, pu) = ("auto".to_string(), String::new());
         match search_bangumi(
@@ -1390,13 +1193,23 @@ mod api_tests {
             Ok(v) => println!(
                 "BANGUMI OK count={} first={:?}",
                 v.len(),
-                v.first().map(|x| (x.id, x.name_cn.clone(), x.score, x.eps, x.volumes, x.total_episodes, x.tags.len(), x.image.clone()))
+                v.first().map(|x| (
+                    x.id,
+                    x.name_cn.clone(),
+                    x.score,
+                    x.eps,
+                    x.volumes,
+                    x.total_episodes,
+                    x.tags.len(),
+                    x.image.clone()
+                ))
             ),
-            Err(e) => println!("BANGUMI ERR {e}"),
+            Err(e) => panic!("BANGUMI ERR {e}"),
         }
     }
 
     #[tokio::test]
+    #[ignore = "live API integration: requires network; errors must fail the test"]
     async fn check_bangumi_anime_filter() {
         let (pm, pu) = ("auto".to_string(), String::new());
         match search_bangumi(
@@ -1412,13 +1225,15 @@ mod api_tests {
             Ok(v) => println!(
                 "BANGUMI ANIME OK count={} first={:?}",
                 v.len(),
-                v.first().map(|x| (x.id, x.name_cn.clone(), x.image.clone()))
+                v.first()
+                    .map(|x| (x.id, x.name_cn.clone(), x.image.clone()))
             ),
-            Err(e) => println!("BANGUMI ANIME ERR {e}"),
+            Err(e) => panic!("BANGUMI ANIME ERR {e}"),
         }
     }
 
     #[tokio::test]
+    #[ignore = "live API integration: requires network; errors must fail the test"]
     async fn check_vndb() {
         let (pm, pu) = ("auto".to_string(), String::new());
         match search_vndb(
@@ -1433,9 +1248,15 @@ mod api_tests {
             Ok(v) => println!(
                 "VNDB OK count={} first={:?}",
                 v.len(),
-                v.first().map(|x| (x.id.clone(), x.title.clone(), x.rating, x.tags.len(), x.image.clone()))
+                v.first().map(|x| (
+                    x.id.clone(),
+                    x.title.clone(),
+                    x.rating,
+                    x.tags.len(),
+                    x.image.clone()
+                ))
             ),
-            Err(e) => println!("VNDB ERR {e}"),
+            Err(e) => panic!("VNDB ERR {e}"),
         }
     }
 }

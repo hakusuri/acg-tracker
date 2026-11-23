@@ -66,13 +66,14 @@ export function parseMalXml(xml: string): ImportRow[] {
         const el = sec.getElementsByTagName(tag)[0];
         return el?.textContent?.trim() ?? '';
       };
-      const title = text('series_title');
+      const title = text('series_title') || text(`${sectionName}_title`);
       if (!title) continue;
       const start = text('series_start');
       const year = intOrNull(start.slice(0, 4));
       const season = sectionName === 'anime' ? seasonFromDate(start) : null;
-      const totalCount = intOrNull(text('series_episodes') || text('series_chapters') || text('series_volumes'));
-      const currentCount = intOrNull(text('my_watched_episodes') || text('my_read_chapters') || text('my_read_volumes'));
+      const volumes = sectionName === 'manga' && !!(text('series_volumes') || text('manga_volumes') || text('my_read_volumes'));
+      const totalCount = intOrNull(sectionName === 'anime' ? (text('series_episodes') || text('anime_num_episodes')) : volumes ? (text('series_volumes') || text('manga_volumes')) : (text('series_chapters') || text('manga_chapters')));
+      const currentCount = intOrNull(sectionName === 'anime' ? text('my_watched_episodes') : volumes ? text('my_read_volumes') : text('my_read_chapters'));
       const score = numOrNull(text('my_score'));
       rows.push({
         title,
@@ -82,6 +83,7 @@ export function parseMalXml(xml: string): ImportRow[] {
         status: mapMalStatus(text('my_status')),
         total_count: totalCount,
         current_count: currentCount,
+        count_unit: sectionName === 'anime' ? 'episode' : volumes ? 'volume' : 'chapter',
         rating: null,
         my_rating: score,
         synopsis: text('series_synopsis'),
@@ -92,7 +94,7 @@ export function parseMalXml(xml: string): ImportRow[] {
         source: 'mal',
         start_date: parseDatePart(text('my_start_date')),
         end_date: parseDatePart(text('my_finish_date')),
-        mal_id: intOrNull(text('series_animedb_id')),
+        mal_id: intOrNull(sectionName === 'anime' ? (text('series_animedb_id') || text('anime_animedb_id')) : (text('series_mangadb_id') || text('manga_mangadb_id'))),
         conflict: false,
         selected: true,
       });
@@ -144,8 +146,8 @@ export function parseCsv(text: string): string[][] {
 
 function mapBangumiStatus(v: string): Status {
   const s = v.trim();
-  if (s.includes('想看')) return 'planned';
-  if (s.includes('在看')) return 'watching';
+  if (/想[看读玩]/.test(s)) return 'planned';
+  if (/在[看读玩]/.test(s)) return 'watching';
   if (s.includes('看过') || s.includes('读过') || s.includes('玩过')) return 'completed';
   if (s.includes('搁置')) return 'on_hold';
   if (s.includes('抛弃')) return 'dropped';
@@ -190,8 +192,8 @@ export function parseBangumiCsv(csvText: string): ImportRow[] {
       status: mapBangumiStatus(get(cStatus)),
       total_count: intOrNull(get(cTotal)),
       current_count: null,
-      rating: numOrNull(get(cRating)),
-      my_rating: null,
+      rating: null,
+      my_rating: numOrNull(get(cRating)),
       synopsis: get(cSynopsis),
       tags: get(cTags),
       notes: get(cNotes),
@@ -235,7 +237,7 @@ function formatAnilistDate(d: { year?: number | null; month?: number | null; day
 }
 
 /** 解析 AniList 导出的 JSON 备份（data.mediaListCollection.lists[].entries[]）。 */
-export function parseAniListJson(jsonText: string): ImportRow[] {
+export function parseAniListJson(jsonText: string, scoreScale = 10): ImportRow[] {
   let data: unknown;
   try {
     data = JSON.parse(jsonText);
@@ -265,18 +267,19 @@ export function parseAniListJson(jsonText: string): ImportRow[] {
 
     const startedAt = e.startedAt as { year?: number; month?: number; day?: number } | null | undefined;
     const completedAt = e.completedAt as { year?: number; month?: number; day?: number } | null | undefined;
-    const year = (media.seasonYear as number | null | undefined) ?? startedAt?.year ?? null;
+    const year = (media.seasonYear as number | null | undefined) ?? (media.startDate as { year?: number | null } | undefined)?.year ?? null;
     const seasonRaw = String(media.season ?? '').toUpperCase();
     const season: Season | null =
       category === 'anime' && ['WINTER', 'SPRING', 'SUMMER', 'FALL'].includes(seasonRaw)
-        ? (seasonRaw.toLowerCase() as Season)
+        ? (seasonRaw === 'FALL' ? 'autumn' : seasonRaw.toLowerCase() as Season)
         : null;
     const totalCount =
       category === 'anime'
         ? ((media.episodes as number | null | undefined) ?? null)
         : ((media.volumes as number | null | undefined) ?? (media.chapters as number | null | undefined) ?? null);
-    const scoreRaw = typeof e.score === 'number' ? e.score : null;
-    const score = scoreRaw != null ? (scoreRaw > 20 ? scoreRaw / 10 : scoreRaw) : null;
+    const scoreRaw = typeof e.scoreRaw === 'number' ? e.scoreRaw : typeof e.score === 'number' ? e.score : null;
+    const scale = typeof e.scoreRaw === 'number' ? 100 : scoreScale;
+    const score = scoreRaw != null ? scoreRaw / scale * 10 : null;
     const myRating = score != null ? Math.round(score * 10) / 10 : null;
 
     const tags: string[] = [];
@@ -308,7 +311,10 @@ export function parseAniListJson(jsonText: string): ImportRow[] {
       season,
       status: mapAnilistStatus(String(e.status ?? '')),
       total_count: totalCount,
-      current_count: (e.progress as number | null | undefined) ?? null,
+      current_count: category === 'anime' || media.volumes == null
+        ? (e.progress as number | null | undefined) ?? null
+        : (e.progressVolumes as number | null | undefined) ?? null,
+      count_unit: category === 'anime' ? 'episode' : media.volumes == null ? 'chapter' : 'volume',
       rating: null,
       my_rating: myRating,
       synopsis: stripHtml(String(media.description ?? '')),

@@ -45,7 +45,7 @@ export function mapBangumiPrefill(item: BangumiItem, forceCategory?: ApiCategory
     links: JSON.stringify([{ label: 'Bangumi', url: `https://bgm.tv/subject/${item.id}` }]),
     source: 'bangumi',
     bangumi_id: item.id,
-    start_date: item.date ?? null,
+    start_date: null,
   };
 }
 

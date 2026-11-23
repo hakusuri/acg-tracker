@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import PageHeader, { Icon } from '../components/PageHeader';
 import CoverImage from '../components/CoverImage';
 import EmptyState from '../components/EmptyState';
-import { fetchBangumiCalendar } from '../lib/api';
-import { CATEGORIES, CATEGORY_COLORS, CATEGORY_LABELS, SEASONS, SEASON_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
-import { listWorks, onWorksChanged, updateWork, workToInput } from '../lib/db';
+import { useCalendar } from '../lib/useCalendar';
+import { CATEGORIES, CATEGORY_COLORS, CATEGORY_LABELS, progressUnit, STATUSES, SEASONS, SEASON_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
+import { incrementProgress, listWorks, onWorksChanged } from '../lib/db';
 import { requestAddWork } from '../lib/events';
 import { seedSampleData } from '../lib/seed';
 import { useSettings } from '../lib/settings';
 import type { SortKey } from '../lib/settings';
-import type { Category, Season, Work } from '../types';
+import type { Category, Season, Status, Work } from '../types';
 
 type CategoryFilter = Category | 'all';
 type SeasonFilter = Season | 'all';
 
 function progressText(w: Work): string {
-  const unit = w.category === 'anime' ? '集' : w.category === 'galgame' ? '路线' : '卷';
+  const unit = progressUnit(w);
   const cur = w.current_count != null ? w.current_count : 0;
   return w.total_count != null ? `${cur} / ${w.total_count} ${unit}` : `${cur} ${unit}`;
 }
@@ -28,18 +29,22 @@ export default function HomePage() {
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [year, setYear] = useState<number | 'all'>('all');
   const [season, setSeason] = useState<SeasonFilter>('all');
+  const [status, setStatus] = useState<Status | 'all'>('all');
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('all');
   const [sort, setSort] = useState<SortKey>(settings.defaultSort);
   const [seedBusy, setSeedBusy] = useState(false);
-  const [airingIds, setAiringIds] = useState<Set<number>>(new Set());
-  const [airingLoaded, setAiringLoaded] = useState(false);
+  const calendar = useCalendar();
+  const airingIds = useMemo(() => new Set(calendar.days?.flatMap(d => d.items.map(i => i.id)) ?? []), [calendar.days]);
+  const airingLoaded = !calendar.loading;
 
   const refresh = useCallback(async () => {
     try {
       setWorks(await listWorks());
+      setError('');
     } catch (e) {
-      console.error('加载失败', e);
+      setError(`作品库加载失败：${String(e)}`);
     } finally {
       setLoading(false);
     }
@@ -49,31 +54,6 @@ export default function HomePage() {
     void refresh();
     return onWorksChanged(() => void refresh());
   }, [refresh]);
-
-  // 拉取 Bangumi 本周放送日历（尽力而为，网络失败不影响使用）
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const days = await fetchBangumiCalendar({
-          apiBase: settings.bangumiApiBase,
-          proxyMode: settings.proxyMode,
-          proxyUrl: settings.proxyUrl,
-        });
-        if (cancelled) return;
-        const ids = new Set<number>();
-        for (const d of days) for (const it of d.items) ids.add(it.id);
-        setAiringIds(ids);
-      } catch {
-        // 忽略日历加载失败
-      } finally {
-        if (!cancelled) setAiringLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [settings.bangumiApiBase, settings.proxyMode, settings.proxyUrl]);
 
   const years = useMemo(
     () => Array.from(new Set(works.map((w) => w.year).filter((y): y is number => y != null))).sort((a, b) => b - a),
@@ -94,6 +74,7 @@ export default function HomePage() {
   const filtered = useMemo(() => {
     const kw = search.trim().toLowerCase();
     const list = works.filter((w) => {
+      if (status !== 'all' && w.status !== status) return false;
       if (category !== 'all' && w.category !== category) return false;
       if (year !== 'all' && w.year !== year) return false;
       if (season !== 'all' && (w.category !== 'anime' || w.season !== season)) return false;
@@ -118,7 +99,7 @@ export default function HomePage() {
       }
     });
     return list;
-  }, [works, category, year, season, tagFilter, search, sort]);
+  }, [works, category, status, year, season, tagFilter, search, sort]);
 
   const airingCount = useMemo(
     () =>
@@ -134,7 +115,7 @@ export default function HomePage() {
     setSeedBusy(true);
     try {
       await seedSampleData();
-    } finally {
+    } catch (e) { setError(`示例数据载入失败：${String(e)}`); } finally {
       setSeedBusy(false);
     }
   };
@@ -144,11 +125,12 @@ export default function HomePage() {
     const cap = w.total_count ?? Infinity;
     const next = Math.min(cap, cur + 1);
     if (next === cur) return;
-    await updateWork(w.id, { ...workToInput(w), current_count: next });
+    try { await incrementProgress(w.id, w); } catch (e) { setError(`进度更新失败：${String(e)}`); }
   };
 
   const clearFilters = () => {
     setCategory('all');
+    setStatus('all');
     setYear('all');
     setSeason('all');
     setTagFilter('all');
@@ -158,34 +140,29 @@ export default function HomePage() {
   if (loading) return <div className="loading">正在加载…</div>;
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>我的作品库</h1>
-          <p className="page-sub">共 {works.length} 部作品，当前显示 {filtered.length} 部</p>
-        </div>
-        <div className="page-actions">
+    <div className="page workspace-page library-page">
+      <PageHeader icon="library" title="我的作品库" description={<>收藏每一段喜欢的故事 <span className="header-dot">·</span> {works.length} 部作品</>}>
           <div className="view-toggle">
             <button
               type="button"
               className={`chip ${settings.viewMode === 'grid' ? 'active' : ''}`}
-              onClick={() => void update({ viewMode: 'grid' })}
-              title="网格视图"
+              onClick={() => void update({ viewMode: 'grid' }).catch(e => setError(`视图保存失败：${String(e)}`))}
+              title="网格视图" aria-label="网格视图" aria-pressed={settings.viewMode === 'grid'}
             >
-              ▦
+              <Icon name="grid" size={17} />
             </button>
             <button
               type="button"
               className={`chip ${settings.viewMode === 'list' ? 'active' : ''}`}
-              onClick={() => void update({ viewMode: 'list' })}
-              title="列表视图"
+              onClick={() => void update({ viewMode: 'list' }).catch(e => setError(`视图保存失败：${String(e)}`))}
+              title="列表视图" aria-label="列表视图" aria-pressed={settings.viewMode === 'list'}
             >
-              ☰
+              <Icon name="list" size={17} />
             </button>
           </div>
-          <button className="btn primary" onClick={requestAddWork}>＋ 添加作品</button>
-        </div>
-      </div>
+          <button className="btn primary" onClick={requestAddWork}><Icon name="add" size={17} />添加作品</button>
+      </PageHeader>
+      {error && <div className="msg msg-error" role="alert">{error}<button className="btn ghost btn-sm" onClick={() => void refresh()}>重试</button></div>}
 
       {airingLoaded && airingCount > 0 && (
         <button type="button" className="airing-banner glass" onClick={() => navigate('/calendar')}>
@@ -194,23 +171,25 @@ export default function HomePage() {
         </button>
       )}
 
-      <div className="filter-bar glass">
-        <div className="filter-group">
+      <div className="filter-bar glass library-filters">
+        <div className="filter-group category-filters" aria-label="作品类别">
           {(['all', ...CATEGORIES] as CategoryFilter[]).map((c) => (
             <button
               key={c}
               type="button"
-              className={`chip ${category === c ? 'active' : ''}`}
-              onClick={() => setCategory(c)}
+              className={`chip ${category === c ? 'active' : ''}`} aria-pressed={category === c}
+              onClick={() => { setCategory(c); if (c !== 'all' && c !== 'anime') setSeason('all'); }}
             >
-              {c === 'all' ? '全部' : CATEGORY_LABELS[c]}
+              {c === 'all' ? '全部作品' : CATEGORY_LABELS[c]}<span className="filter-count">{c === 'all' ? works.length : works.filter(w => w.category === c).length}</span>
             </button>
           ))}
         </div>
-        <div className="filter-group">
+        <div className="filter-group library-filter-controls">
+          <label className="search-field"><Icon name="search" size={17} /><input aria-label="搜索作品" className="input input-sm" placeholder="搜索作品标题…" value={search} onChange={e => setSearch(e.target.value)} /></label>
+          <select aria-label="作品状态" className="select select-sm" value={status} onChange={e => setStatus(e.target.value as Status | 'all')}><option value="all">全部状态</option>{STATUSES.map(key => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}</select>
           <select
             className="select select-sm"
-            value={year}
+            aria-label="作品年份" value={year}
             onChange={(e) => setYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}
           >
             <option value="all">全部年份</option>
@@ -221,7 +200,7 @@ export default function HomePage() {
           {showSeasonFilter && (
             <select
               className="select select-sm"
-              value={season}
+              aria-label="作品季度" value={season}
               onChange={(e) => setSeason(e.target.value as SeasonFilter)}
             >
               <option value="all">全部季度</option>
@@ -233,7 +212,7 @@ export default function HomePage() {
           {tags.length > 0 && (
             <select
               className="select select-sm"
-              value={tagFilter}
+              aria-label="作品标签" value={tagFilter}
               onChange={(e) => setTagFilter(e.target.value)}
             >
               <option value="all">全部标签</option>
@@ -242,13 +221,8 @@ export default function HomePage() {
               ))}
             </select>
           )}
-          <input
-            className="input input-sm"
-            placeholder="搜索标题…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select className="select select-sm" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+
+          <select className="select select-sm" aria-label="作品排序" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
             <option value="created_desc">最新添加</option>
             <option value="created_asc">最早添加</option>
             <option value="year_desc">年份新→旧</option>
@@ -259,15 +233,17 @@ export default function HomePage() {
         </div>
       </div>
 
+      <div className="collection-result"><span>显示 <strong>{filtered.length}</strong> 部作品{filtered.length !== works.length && ` / 共 ${works.length} 部`}</span>{(category !== 'all' || status !== 'all' || year !== 'all' || season !== 'all' || tagFilter !== 'all' || search) && <button type="button" className="text-button" onClick={clearFilters}>重置筛选</button>}</div>
+
       {works.length === 0 ? (
-        <EmptyState icon="🎬" title="还没有任何作品" desc="点击「添加作品」录入第一部，或载入示例数据快速体验">
-          <button className="btn primary" onClick={requestAddWork}>添加第一部作品</button>
+        <EmptyState icon={<Icon name="library" size={28} />} title={error ? '作品库暂时无法显示' : '还没有任何作品'} desc={error ? '请重试加载，或在设置中检查资料库位置。' : '点击「添加作品」录入第一部，或载入示例数据快速体验'}>
+          {!error && <><button className="btn primary" onClick={requestAddWork}>添加第一部作品</button>
           <button className="btn ghost" onClick={seed} disabled={seedBusy}>
             {seedBusy ? '载入中…' : '载入示例数据'}
-          </button>
+          </button></>}
         </EmptyState>
       ) : filtered.length === 0 ? (
-        <EmptyState icon="🔍" title="没有符合条件的作品" desc="试试调整筛选条件或搜索关键词">
+        <EmptyState icon={<Icon name="search" size={28} />} title="没有符合条件的作品" desc="试试调整筛选条件或搜索关键词">
           <button className="btn ghost" onClick={clearFilters}>
             清除筛选
           </button>
@@ -285,7 +261,7 @@ export default function HomePage() {
                 tabIndex={0}
                 onClick={() => navigate(`/work/${w.id}`)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') navigate(`/work/${w.id}`);
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); navigate(`/work/${w.id}`); }
                 }}
               >
                 <div className="list-cover">
@@ -313,6 +289,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="btn ghost btn-sm"
+                      aria-label={`为《${w.title}》增加进度`} disabled={w.total_count != null && (w.current_count ?? 0) >= w.total_count}
                       onClick={(e) => {
                         e.stopPropagation();
                         void bump(w);
@@ -339,7 +316,7 @@ export default function HomePage() {
                 tabIndex={0}
                 onClick={() => navigate(`/work/${w.id}`)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') navigate(`/work/${w.id}`);
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); navigate(`/work/${w.id}`); }
                 }}
               >
                 <div className="work-cover">
@@ -356,7 +333,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="quick-plus"
-                      title="进度 +1"
+                      title="进度 +1" aria-label={`为《${w.title}》增加进度`} disabled={w.total_count != null && (w.current_count ?? 0) >= w.total_count}
                       onClick={(e) => {
                         e.stopPropagation();
                         void bump(w);
@@ -367,7 +344,7 @@ export default function HomePage() {
                   )}
                 </div>
                 <div className="work-meta">
-                  <h3 className="work-title">{w.title}</h3>
+                  <h3 className="work-title" title={w.title}>{w.title}</h3>
                   <div className="work-sub">
                     <span>
                       {w.year ?? '未知年份'}
@@ -375,6 +352,7 @@ export default function HomePage() {
                     </span>
                     <span className="work-rating">{(w.my_rating ?? w.rating) != null ? `★${w.my_rating ?? w.rating}` : ''}</span>
                   </div>
+                  <div className="work-progress"><span>{progressText(w)}</span>{w.total_count != null && w.total_count > 0 && <progress aria-label={`${w.title}的进度`} value={Math.min(w.current_count ?? 0, w.total_count)} max={w.total_count} />}</div>
                 </div>
               </div>
             );

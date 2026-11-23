@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ACG Tracker",
-  "version": "0.3.0",
+  "version": "0.3.5",
   "identifier": "com.acg.tracker",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -24,13 +24,17 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**"]
+        "scope": [
+          "$APPDATA/**"
+        ]
       }
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "category": "Utility",
     "shortDescription": "个人 ACG 作品记录应用（番剧/漫画/轻小说/Galgame）",
     "longDescription": "记录看过的番剧、漫画、轻小说与 Galgame，支持分类/年份/季度筛选、统计与数据导入。",
@@ -44,7 +48,10 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese", "English"]
+        "languages": [
+          "SimpChinese",
+          "English"
+        ]
       }
     }
   }

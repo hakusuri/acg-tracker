@@ -6,7 +6,7 @@ export interface BarDatum {
 
 export function BarChart({ data }: { data: BarDatum[] }) {
   const max = Math.max(1, ...data.map((d) => d.value));
-  if (data.length === 0) return <div className="chart-empty">暂无数据</div>;
+  if (data.length === 0 || data.every(d => d.value <= 0)) return <div className="chart-empty">暂无数据</div>;
   return (
     <div className="bar-chart">
       {data.map((d) => (
@@ -37,7 +37,7 @@ export function DonutChart({ data, size = 190 }: { data: DonutDatum[]; size?: nu
   return (
     <div className="donut-wrap">
       <div className="donut" style={{ width: size, height: size }}>
-        <svg width={size} height={size} viewBox="0 0 160 160">
+        <svg role="img" aria-label={data.map(d => `${d.label} ${d.value} 部`).join('，')} width={size} height={size} viewBox="0 0 160 160">
           <circle cx="80" cy="80" r={r} fill="none" stroke="rgba(128,128,128,.16)" strokeWidth="24" />
           {data.map((d) => {
             const len = (d.value / total) * c;

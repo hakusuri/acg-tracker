@@ -1,9 +1,8 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { allowAssetDir } from './api';
-import { getSetting, setSetting } from './db';
-import type { Category, Status } from '../types';
+import { storage, setSettings as persistSettings } from './db';
+import type { BackupMode, Category, Status } from '../types';
 
 export type ThemeMode = 'auto' | 'light' | 'dark';
 export type Density = 'comfortable' | 'compact';
@@ -30,6 +29,7 @@ export interface AppSettings {
   vndbApiBase: string;
   autoBackup: boolean;
   backupCount: number;
+  backupMode: BackupMode;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   vndbApiBase: 'https://api.vndb.org',
   autoBackup: true,
   backupCount: 3,
+  backupMode: 'full',
 };
 
 const SETTING_KEYS: Record<keyof AppSettings, string> = {
@@ -70,6 +71,7 @@ const SETTING_KEYS: Record<keyof AppSettings, string> = {
   vndbApiBase: 'vndb_api_base',
   autoBackup: 'auto_backup',
   backupCount: 'backup_count',
+  backupMode: 'backup_mode',
 };
 
 const THEMES: ThemeMode[] = ['auto', 'light', 'dark'];
@@ -96,7 +98,8 @@ function bool(value: string | null, fallback: boolean): boolean {
 }
 
 async function loadSettings(): Promise<AppSettings> {
-  const read = (key: string) => getSetting(key);
+  const snapshot = await storage<{ values: Record<string, string>; directory: string }>('get_settings');
+  const read = (key: string) => snapshot.values[key] ?? null;
   const [
     theme, density, viewMode, closeBehavior, defaultCategory, defaultStatus, defaultSort, searchLimit,
     downloadCovers, proxyMode, proxyUrl, bangumiApiBase, vndbApiBase, autoBackup, backupCount,
@@ -119,9 +122,8 @@ async function loadSettings(): Promise<AppSettings> {
     read(SETTING_KEYS.backupCount),
     read(SETTING_KEYS.backgroundImage),
   ]);
-  const bootstrapDataDir = await invoke<string>('get_bootstrap_data_dir');
   return {
-    dataDir: bootstrapDataDir.trim(),
+    dataDir: snapshot.directory,
     backgroundImage: backgroundImage ?? DEFAULT_SETTINGS.backgroundImage,
     theme: pick(theme, THEMES, DEFAULT_SETTINGS.theme),
     density: pick(density, DENSITIES, DEFAULT_SETTINGS.density),
@@ -138,24 +140,23 @@ async function loadSettings(): Promise<AppSettings> {
     vndbApiBase: vndbApiBase || DEFAULT_SETTINGS.vndbApiBase,
     autoBackup: bool(autoBackup, DEFAULT_SETTINGS.autoBackup),
     backupCount: num(backupCount, 0, 20, DEFAULT_SETTINGS.backupCount),
+    backupMode: pick(read(SETTING_KEYS.backupMode), ['database', 'full'], DEFAULT_SETTINGS.backupMode),
   };
-}
-
-export async function saveSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): Promise<void> {
-  const keyName = SETTING_KEYS[key];
-  if (!keyName) return;
-  await setSetting(keyName, String(value));
 }
 
 interface SettingsContextValue {
   settings: AppSettings;
   loaded: boolean;
+  error: string;
+  reload: () => Promise<void>;
   update: (patch: Partial<AppSettings>) => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue>({
   settings: DEFAULT_SETTINGS,
   loaded: false,
+  error: '',
+  reload: async () => {},
   update: async () => {},
 });
 
@@ -166,27 +167,25 @@ export function useSettings(): SettingsContextValue {
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const s = await loadSettings();
-      if (!cancelled) {
-        setSettings(s);
-        setLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  const reload = useCallback(async () => {
+    try {
+      const value = await loadSettings();
+      setSettings(value); setLoaded(true); setError('');
+    } catch (e) { setError(String(e)); throw e; }
   }, []);
 
+  useEffect(() => {
+    const refresh = () => { void reload().catch(() => undefined); };
+    refresh(); window.addEventListener('library-changed', refresh);
+    return () => window.removeEventListener('library-changed', refresh);
+  }, [reload]);
+
   const update = async (patch: Partial<AppSettings>) => {
+    const values = Object.fromEntries(Object.entries(patch).filter(([key]) => key !== 'dataDir').map(([key, value]) => [SETTING_KEYS[key as keyof AppSettings], String(value)]));
+    await persistSettings(values);
     setSettings((prev) => ({ ...prev, ...patch }));
-    for (const entry of Object.entries(patch) as Array<[keyof AppSettings, AppSettings[keyof AppSettings]]>) {
-      if (entry[0] === 'dataDir') continue;
-      await saveSetting(entry[0], entry[1]);
-    }
   };
 
   useEffect(() => {
@@ -202,5 +201,5 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, [settings.dataDir]);
 
-  return <SettingsContext.Provider value={{ settings, loaded, update }}>{children}</SettingsContext.Provider>;
+  return <SettingsContext.Provider value={{ settings, loaded, error, reload, update }}>{children}</SettingsContext.Provider>;
 }

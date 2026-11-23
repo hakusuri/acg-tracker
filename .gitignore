@@ -34,3 +34,8 @@ save_data/
 
 # 忽略架构说明
 架构说明.md
+docs/archive/outputs-architecture.md
+
+# Python runtime caches
+__pycache__/
+*.py[cod]

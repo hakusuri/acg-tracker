@@ -1,5 +1,5 @@
 import type { WorkInput } from '../types';
-import { insertWork } from './db';
+import { getLibraryInfo, importRecords } from './db';
 
 const SEED: Array<Omit<WorkInput, 'source'>> = [
   {
@@ -70,10 +70,7 @@ const SEED: Array<Omit<WorkInput, 'source'>> = [
 ];
 
 export async function seedSampleData(): Promise<number> {
-  let count = 0;
-  for (const item of SEED) {
-    await insertWork({ ...item, source: 'manual' });
-    count++;
-  }
-  return count;
+  const library = await getLibraryInfo();
+  const result = await importRecords({ works: SEED.map((item) => ({ ...item, source: 'manual' })) }, library);
+  return result.inserted;
 }

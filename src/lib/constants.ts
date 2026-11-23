@@ -1,4 +1,9 @@
-import type { Category, Season, Status } from '../types';
+import type { Category, Season, Status, WorkInput } from '../types';
+
+export function progressUnit(work: Pick<WorkInput, 'category' | 'count_unit'>): string {
+  if (work.count_unit === 'chapter') return '话';
+  return work.category === 'anime' ? '集' : work.category === 'galgame' ? '路线' : '卷';
+}
 
 export const CATEGORIES: Category[] = ['anime', 'manga', 'light_novel', 'galgame'];
 

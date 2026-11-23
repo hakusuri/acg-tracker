@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
 import { HashRouter, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom';
 import WorkForm from './components/WorkForm';
-import { backupDatabase, toAssetUrl } from './lib/api';
+import BackupNotice from './components/BackupNotice';
+import { startBackup, openLibrary, toAssetUrl } from './lib/api';
 import { autoTimerTick } from './lib/autoTimer';
-import { setSetting } from './lib/db';
 import { onRequestAddWork } from './lib/events';
 import { SettingsProvider, useSettings } from './lib/settings';
 import CalendarPage from './pages/CalendarPage';
@@ -28,11 +29,11 @@ function TopBar() {
   return (
     <>
       <header className="topbar glass">
-        <div className="brand" onClick={() => navigate('/')} role="button" tabIndex={0}>
+        <button type="button" className="brand" onClick={() => navigate('/')} aria-label="ACG 记录首页">
           <span className="brand-logo">◆</span>
           <span className="brand-name">ACG 记录</span>
-        </div>
-        <nav className="nav-links">
+        </button>
+        <nav className="nav-links" aria-label="主导航">
           <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             首页
           </NavLink>
@@ -59,23 +60,21 @@ function TopBar() {
 }
 
 function AppInner() {
-  const { settings, loaded } = useSettings();
-  const [appReady, setAppReady] = useState(false);
+  const { settings, loaded, error, reload } = useSettings();
+  const appReady = loaded;
+  const [libraryVersion, setLibraryVersion] = useState(0);
 
   useEffect(() => {
-    if (!loaded) return;
-    void (async () => {
-      if (settings.autoBackup && settings.backupCount > 0) {
-        try {
-          await backupDatabase(settings.backupCount, settings.dataDir);
-          await setSetting('last_backup_at', new Date().toISOString());
-        } catch (e) {
-          console.error('自动备份失败', e);
-        }
-      }
-      setAppReady(true);
-    })();
-  }, [loaded, settings.autoBackup, settings.backupCount]);
+    const changed = () => setLibraryVersion((value) => value + 1);
+    window.addEventListener('library-changed', changed);
+    return () => window.removeEventListener('library-changed', changed);
+  }, []);
+
+  useEffect(() => {
+    if (!loaded || !settings.autoBackup || settings.backupCount <= 0) return;
+    const timer = window.setTimeout(() => void startBackup(settings.backupCount, settings.backupMode).catch(e => console.error('自动备份失败', e)), 2000);
+    return () => window.clearTimeout(timer);
+  }, [loaded, settings.autoBackup, settings.backupCount, settings.backupMode, settings.dataDir, libraryVersion]);
 
   // Galgame 自动计时：每 5 秒检测一次配置了路径的游戏是否在运行
   useEffect(() => {
@@ -85,6 +84,14 @@ function AppInner() {
     return () => window.clearInterval(iv);
   }, [appReady]);
 
+  if (error) {
+    return <div className="page"><h1>资料库暂时无法打开</h1><p className="msg msg-error">{error}</p>
+      <button className="btn ghost" onClick={() => void reload().catch(() => undefined)}>重试</button>
+      <button className="btn primary" onClick={() => void (async () => {
+        const directory = await open({ directory: true, multiple: false });
+        if (typeof directory === 'string') { await openLibrary(directory); await reload(); }
+      })().catch((e) => window.alert(String(e)))}>选择已有资料库</button></div>;
+  }
   if (!appReady) {
     return <div className="loading">正在加载设置…</div>;
   }
@@ -103,8 +110,9 @@ function AppInner() {
         <div className="blob blob-2" />
         <div className="blob blob-3" />
       </div>
-      <TopBar />
-      <main className="main">
+      <TopBar key={`top-${libraryVersion}`} />
+      <BackupNotice />
+      <main className="main" key={`pages-${libraryVersion}`}>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/work/:id" element={<DetailPage />} />

@@ -28,6 +28,9 @@ export interface WorkFormPrefill {
 
 export interface Work {
   id: number;
+  revision?: number;
+  library_id?: string;
+  library_generation?: number;
   title: string;
   category: Category;
   year: number | null;
@@ -35,6 +38,7 @@ export interface Work {
   status: Status;
   total_count: number | null;
   current_count: number | null;
+  count_unit?: 'episode' | 'volume' | 'chapter' | 'route';
   rating: number | null;
   my_rating: number | null;
   synopsis: string;
@@ -57,6 +61,9 @@ export interface Work {
 }
 
 export interface WorkInput {
+  revision?: number;
+  library_id?: string;
+  library_generation?: number;
   title: string;
   category: Category;
   year?: number | null;
@@ -64,6 +71,7 @@ export interface WorkInput {
   status: Status;
   total_count?: number | null;
   current_count?: number | null;
+  count_unit?: 'episode' | 'volume' | 'chapter' | 'route';
   rating?: number | null;
   my_rating?: number | null;
   synopsis?: string;
@@ -154,11 +162,42 @@ export interface PlaySession {
   duration_seconds: number | null;
 }
 
+export type BackupMode = 'database' | 'full';
+
 export interface BackupInfo {
   name: string;
   path: string;
   size: number;
   modified: string;
+  totalSize: number;
+  kind: 'regular' | 'safety';
+  mode: BackupMode | null;
+  appVersion: string | null;
+  schemaVersion: number | null;
+  counts: Record<string, number> | null;
+  checksummed: boolean;
+}
+
+export interface BackupPreview {
+  mode: BackupMode | null;
+  libraryId: string;
+  generation: number;
+  current: Record<string, number>;
+  backup: Record<string, number>;
+  verified: boolean;
+  warning: string;
+}
+export interface BackupStatus {
+  mode?: BackupMode;
+  id: string;
+  running: boolean;
+  phase: string;
+  directory: string;
+  done: number;
+  total: number;
+  path?: string;
+  error?: string;
+  warning?: string;
 }
 
 export interface UpdateCheck {
@@ -176,6 +215,7 @@ export interface ImportRow {
   status: Status;
   total_count: number | null;
   current_count: number | null;
+  count_unit?: 'episode' | 'volume' | 'chapter' | 'route';
   rating: number | null;
   my_rating: number | null;
   synopsis: string;

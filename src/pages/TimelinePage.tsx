@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import PageHeader, { Icon } from '../components/PageHeader';
+import type { IconName } from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
 import { listActivity, onWorksChanged } from '../lib/db';
 import type { ActivityEntry } from '../types';
@@ -14,16 +16,7 @@ const ACTION_LABELS: Record<string, string> = {
   import: '导入 / 合并',
 };
 
-const ACTION_ICONS: Record<string, string> = {
-  add: '➕',
-  update: '✏️',
-  progress: '▶️',
-  status: '🔄',
-  complete: '✅',
-  play: '⏱️',
-  delete: '🗑️',
-  import: '📥',
-};
+const ACTION_ICONS: Record<string, IconName> = { add: 'add', update: 'edit', progress: 'chart', status: 'refresh', complete: 'check', play: 'clock', delete: 'file', import: 'import' };
 
 function dayKey(iso: string): string {
   const d = new Date(iso);
@@ -42,20 +35,13 @@ export default function TimelinePage() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        setEntries(await listActivity(500));
-      } catch (e) {
-        console.error('加载动态失败', e);
-      } finally {
-        setLoading(false);
-      }
-    })();
-    return onWorksChanged(() => {
-      void listActivity(500).then(setEntries).catch(() => undefined);
-    });
+  const [error, setError] = useState('');
+  const refresh = useCallback(async () => {
+    try { setEntries(await listActivity(500)); setError(''); }
+    catch (e) { setError(`动态加载失败：${String(e)}`); }
+    finally { setLoading(false); }
   }, []);
+  useEffect(() => { void refresh(); return onWorksChanged(() => void refresh()); }, [refresh]);
 
   const actions = useMemo(() => {
     const set = new Set<string>();
@@ -82,23 +68,19 @@ export default function TimelinePage() {
   if (loading) return <div className="loading">正在加载…</div>;
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>动态</h1>
-          <p className="page-sub">记录添加、进度、状态与游玩计时等操作历史</p>
-        </div>
-      </div>
+    <div className="page workspace-page timeline-page">
+      <PageHeader icon="activity" title="记录动态" description="从加入作品到看完最后一集，记录每一次进展。"><span className="page-counter">最近 {entries.length} 条记录</span></PageHeader>
 
+      {error && <div className="msg msg-error" role="alert">{error}<button className="btn ghost btn-sm" onClick={() => void refresh()}>重试</button></div>}
       {actions.length > 0 && (
-        <div className="filter-bar glass">
+        <div className="filter-bar glass activity-filters">
           <div className="filter-group">
-            <button type="button" className={`chip ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
-              全部
+            <button type="button" className={`chip ${filter === 'all' ? 'active' : ''}`} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+              全部<span className="filter-count">{entries.length}</span>
             </button>
             {actions.map((a) => (
-              <button key={a} type="button" className={`chip ${filter === a ? 'active' : ''}`} onClick={() => setFilter(a)}>
-                {ACTION_ICONS[a] ?? ''} {ACTION_LABELS[a] ?? a}
+              <button key={a} type="button" className={`chip ${filter === a ? 'active' : ''}`} aria-pressed={filter === a} onClick={() => setFilter(a)}>
+                <Icon name={ACTION_ICONS[a] ?? 'activity'} size={15} />{ACTION_LABELS[a] ?? a}<span className="filter-count">{entries.filter(e => e.action === a).length}</span>
               </button>
             ))}
           </div>
@@ -106,18 +88,18 @@ export default function TimelinePage() {
       )}
 
       {entries.length === 0 ? (
-        <EmptyState icon="🗒️" title="还没有任何动态" desc="添加作品、更新进度或开始计时后，这里会显示操作记录" />
+        <EmptyState icon={<Icon name="activity" size={28} />} title={error ? '动态暂时无法显示' : '还没有任何动态'} desc="添加作品、更新进度或开始计时后，这里会显示操作记录" />
       ) : shown.length === 0 ? (
-        <EmptyState icon="🔍" title="该分类下暂无动态" desc="试试切换其他分类" />
+        <EmptyState icon={<Icon name="search" size={28} />} title="该分类下暂无动态" desc="试试切换其他分类" />
       ) : (
         <div className="timeline">
           {groups.map(([day, items]) => (
             <div className="timeline-day" key={day}>
-              <div className="timeline-day-label">{day}</div>
+              <div className="timeline-day-label"><span>{day}</span><small>{items.length} 条记录</small></div>
               <div className="activity-list">
                 {items.map((e) => (
-                  <div className="activity-item glass" key={e.id}>
-                    <span className="activity-icon">{ACTION_ICONS[e.action] ?? '•'}</span>
+                  <div className="activity-item glass" data-action={e.action} key={e.id}>
+                    <span className="activity-icon"><Icon name={ACTION_ICONS[e.action] ?? 'activity'} size={17} /></span>
                     <div className="activity-body">
                       <div className="activity-head">
                         <span className="activity-action">{ACTION_LABELS[e.action] ?? e.action}</span>

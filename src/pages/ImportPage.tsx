@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createLatestRequest } from '../lib/latestRequest';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readTextFile } from '@tauri-apps/plugin-fs';
+import PageHeader, { Icon } from '../components/PageHeader';
 import WorkForm from '../components/WorkForm';
 import type { WorkFormPrefill } from '../components/WorkForm';
 import { downloadCover, fetchBangumiSubject, searchBangumi, searchVndb } from '../lib/api';
 import type { ApiRequestConfig } from '../lib/api';
 import { useSettings } from '../lib/settings';
 import { CATEGORIES, CATEGORY_LABELS, SEASONS, SEASON_LABELS, STATUSES, STATUS_LABELS } from '../lib/constants';
-import { importWork, listWorks } from '../lib/db';
+import { getLibraryInfo, importRecords, listWorks } from '../lib/db';
+import type { LibraryInfo } from '../lib/db';
 import { buildBangumiPrefill, buildVndbPrefill } from '../lib/prefills';
 import { normalizeTitle, parseAniListJson, parseBangumiCsv, parseKitsuCsv, parseMalXml } from '../lib/importers';
 import type { ApiCategory, BangumiItem, Category, ImportRow, Season, Status, VndbItem, Work } from '../types';
@@ -46,18 +49,18 @@ function bangumiTypes(cat: ApiCategory): number[] {
 }
 
 function makeConflictCheck(existing: Work[]) {
-  const titleSet = new Set(existing.map((w) => `${normalizeTitle(w.title)}|${w.year ?? ''}`));
+  const titleSet = new Set(existing.map((w) => `${w.category}|${normalizeTitle(w.title)}|${w.year ?? ''}`));
   const idSets = {
     bangumi: new Set(existing.filter((w) => w.bangumi_id != null).map((w) => w.bangumi_id as number)),
     vndb: new Set(existing.filter((w) => w.vndb_id).map((w) => w.vndb_id as string)),
-    mal: new Set(existing.filter((w) => w.mal_id != null).map((w) => w.mal_id as number)),
+    mal: new Set(existing.filter((w) => w.mal_id != null).map((w) => `${w.category === 'anime' ? 'anime' : 'manga'}:${w.mal_id}`)),
     anilist: new Set(existing.filter((w) => w.anilist_id != null).map((w) => w.anilist_id as number)),
   };
   return (r: ImportRow): boolean => {
-    if (titleSet.has(`${normalizeTitle(r.title)}|${r.year ?? ''}`)) return true;
+    if (titleSet.has(`${r.category}|${normalizeTitle(r.title)}|${r.year ?? ''}`)) return true;
     if (r.bangumi_id != null && idSets.bangumi.has(r.bangumi_id)) return true;
     if (r.vndb_id && idSets.vndb.has(r.vndb_id)) return true;
-    if (r.mal_id != null && idSets.mal.has(r.mal_id)) return true;
+    if (r.mal_id != null && idSets.mal.has(`${r.category === 'anime' ? 'anime' : 'manga'}:${r.mal_id}`)) return true;
     if (r.anilist_id != null && idSets.anilist.has(r.anilist_id)) return true;
     return false;
   };
@@ -67,6 +70,8 @@ export default function ImportPage() {
   const [tab, setTab] = useState<Tab>('file');
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [fileKind, setFileKind] = useState<FileKind | null>(null);
+  const [fileLibrary, setFileLibrary] = useState<LibraryInfo | null>(null);
+  const [anilistScoreScale, setAnilistScoreScale] = useState(10);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -80,6 +85,19 @@ export default function ImportPage() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const { settings } = useSettings();
+  const searchRequest = useRef(createLatestRequest());
+  const addRequest = useRef(createLatestRequest());
+  useEffect(() => () => { searchRequest.current.invalidate(); addRequest.current.invalidate(); }, []);
+  useEffect(() => {
+    searchRequest.current.invalidate(); addRequest.current.invalidate();
+    setApiLoading(false); setAdding(false); setApiResults(null); setApiError('');
+  }, [settings.bangumiApiBase, settings.vndbApiBase, settings.proxyMode, settings.proxyUrl, settings.searchLimit]);
+
+  const invalidateSearch = () => { searchRequest.current.invalidate(); addRequest.current.invalidate(); setAdding(false); setApiLoading(false); setApiResults(null); setApiError(''); };
+  const changeSource = (source: ApiSource) => {
+    invalidateSearch(); addRequest.current.invalidate(); setAdding(false);
+    setApiSource(source); setApiCategory('all');
+  };
 
   // 搜索始终全类别；展示结果按当前类别实时筛选
   const shownApiResults = useMemo(() => {
@@ -100,11 +118,12 @@ export default function ImportPage() {
     setBusy(true);
     setMessage('');
     try {
+      const library = await getLibraryInfo();
       const text = await readTextFile(file);
       let parsed: ImportRow[] = [];
       if (kind === 'mal') parsed = parseMalXml(text);
       else if (kind === 'bangumi') parsed = parseBangumiCsv(text);
-      else if (kind === 'anilist') parsed = parseAniListJson(text);
+      else if (kind === 'anilist') parsed = parseAniListJson(text, anilistScoreScale);
       else if (kind === 'kitsu') parsed = parseKitsuCsv(text);
       if (parsed.length === 0) {
         setRows([]);
@@ -118,6 +137,7 @@ export default function ImportPage() {
         return { ...r, conflict, selected: !conflict };
       }));
       setFileKind(kind);
+      setFileLibrary(library);
       setMessage(`解析出 ${parsed.length} 条记录，重复项默认跳过（按标题+年份或来源 ID 判定）`);
     } catch (e) {
       setRows([]);
@@ -141,38 +161,8 @@ export default function ImportPage() {
     if (selected.length === 0) return;
     setBusy(true);
     try {
-      let inserted = 0;
-      let merged = 0;
-      let skipped = 0;
-      for (const r of selected) {
-        const result = await importWork({
-          title: r.title,
-          category: r.category,
-          year: r.year,
-          season: r.category === 'anime' ? r.season : null,
-          status: r.status,
-          total_count: r.total_count,
-          current_count: r.current_count,
-          rating: r.rating,
-          my_rating: r.my_rating,
-          synopsis: r.synopsis,
-          tags: r.tags,
-          notes: r.notes,
-          cover_path: r.cover_path,
-          cover_url: r.cover_url ?? '',
-          links: r.links,
-          source: r.source,
-          start_date: r.start_date ?? null,
-          end_date: r.end_date ?? null,
-          bangumi_id: r.bangumi_id ?? null,
-          vndb_id: r.vndb_id ?? '',
-          mal_id: r.mal_id ?? null,
-          anilist_id: r.anilist_id ?? null,
-        });
-        if (result === 'inserted') inserted++;
-        else if (result === 'merged') merged++;
-        else skipped++;
-      }
+      if (!fileLibrary) throw new Error('请重新选择导入文件');
+      const { inserted, merged, skipped } = await importRecords({ works: selected }, fileLibrary);
       setRows([]);
       setFileKind(null);
       setMessage(`导入完成：新增 ${inserted} 条，合并 ${merged} 条，跳过重复 ${skipped} 条`);
@@ -186,6 +176,8 @@ export default function ImportPage() {
   const doSearch = async () => {
     const kw = keyword.trim();
     if (!kw) return;
+    addRequest.current.invalidate(); setAdding(false);
+    const current = searchRequest.current.start();
     setApiLoading(true);
     setApiError('');
     setApiResults(null);
@@ -197,17 +189,19 @@ export default function ImportPage() {
         proxyUrl: settings.proxyUrl,
       };
       const res = apiSource === 'bangumi' ? await searchBangumi(kw, [], cfg) : await searchVndb(kw, cfg);
+      if (!current()) return;
       setApiResults(res);
       if (res.length === 0) setApiError('没有找到相关结果，换个关键词试试');
       else setApiError('');
     } catch (e) {
-      setApiError(`搜索失败：${String(e)}`);
+      if (current()) setApiError(`搜索失败：${String(e)}`);
     } finally {
-      setApiLoading(false);
+      if (current()) setApiLoading(false);
     }
   };
 
     const addFromBangumi = async (item: BangumiItem) => {
+    const current = addRequest.current.start();
     setAdding(true);
     setApiError('');
     try {
@@ -216,8 +210,8 @@ export default function ImportPage() {
         proxyMode: settings.proxyMode,
         proxyUrl: settings.proxyUrl,
       });
-      setPrefill(
-        await buildBangumiPrefill(full, {
+      if (!current()) return;
+      const result = await buildBangumiPrefill(full, {
           forceCategory: apiCategory,
           downloadCovers: settings.downloadCovers,
           download: (url) =>
@@ -226,22 +220,23 @@ export default function ImportPage() {
               proxyUrl: settings.proxyUrl,
               dataDir: settings.dataDir,
             }),
-        }),
-      );
+        });
+      if (!current()) return;
+      setPrefill(result);
       setQuickOpen(true);
     } catch (e) {
-      setApiError(`获取条目信息失败：${String(e)}`);
+      if (current()) setApiError(`获取条目信息失败：${String(e)}`);
     } finally {
-      setAdding(false);
+      if (current()) setAdding(false);
     }
   };
 
     const addFromVndb = async (item: VndbItem) => {
+    const current = addRequest.current.start();
     setAdding(true);
     setApiError('');
     try {
-      setPrefill(
-        await buildVndbPrefill(item, {
+      const result = await buildVndbPrefill(item, {
           downloadCovers: settings.downloadCovers,
           download: (url) =>
             downloadCover(url, {
@@ -249,13 +244,14 @@ export default function ImportPage() {
               proxyUrl: settings.proxyUrl,
               dataDir: settings.dataDir,
             }),
-        }),
-      );
+        });
+      if (!current()) return;
+      setPrefill(result);
       setQuickOpen(true);
     } catch (e) {
-      setApiError(`获取条目信息失败：${String(e)}`);
+      if (current()) setApiError(`获取条目信息失败：${String(e)}`);
     } finally {
-      setAdding(false);
+      if (current()) setAdding(false);
     }
   };
 
@@ -264,20 +260,14 @@ export default function ImportPage() {
   const kindLabel = fileKind === 'mal' ? 'MAL XML' : fileKind === 'bangumi' ? 'Bangumi CSV' : fileKind === 'anilist' ? 'AniList JSON' : fileKind === 'kitsu' ? 'Kitsu CSV' : '';
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>数据导入</h1>
-          <p className="page-sub">从 MAL / Bangumi / AniList / Kitsu 导出文件，或通过 API 搜索导入</p>
-        </div>
-      </div>
-
+    <div className="page workspace-page import-page">
+      <PageHeader icon="import" title="导入作品" description="带上已有的收藏记录，或搜索下一部想看的作品。" />
       <div className="tab-bar glass">
-        <button type="button" className={`tab ${tab === 'file' ? 'active' : ''}`} onClick={() => setTab('file')}>
-          文件导入
+        <button type="button" className={`tab ${tab === 'file' ? 'active' : ''}`} aria-pressed={tab === 'file'} onClick={() => setTab('file')}>
+          <Icon name="file" size={17} />文件导入
         </button>
-        <button type="button" className={`tab ${tab === 'api' ? 'active' : ''}`} onClick={() => setTab('api')}>
-          API 搜索
+        <button type="button" className={`tab ${tab === 'api' ? 'active' : ''}`} aria-pressed={tab === 'api'} onClick={() => setTab('api')}>
+          <Icon name="search" size={17} />在线搜索
         </button>
       </div>
 
@@ -285,31 +275,25 @@ export default function ImportPage() {
 
       {tab === 'file' && (
         <div className="import-file">
-          <div className="glass import-tip">
-            <h3>支持的文件格式</h3>
-            <p><strong>MAL 导出 XML</strong>：从 MyAnimeList「Settings → Export」下载的 myanimelist.xml，会自动解析番剧与漫画两部分（含来源 ID，换标题后仍可去重合并）。</p>
-            <p><strong>Bangumi CSV</strong>：从 Bangumi 收藏页导出的 CSV 文件（需包含标题/名称列，其余列可选；含 ID 列时可去重合并）。</p>
-            <p><strong>AniList JSON</strong>：从 AniList「Settings → Export」下载的 JSON 备份，自动解析番剧/漫画/轻小说与评分、进度、封面地址。</p>
-            <p><strong>Kitsu CSV</strong>：从 Kitsu 导出的 CSV 文件（按表头自适应解析标题、类型、状态、进度、评分等）。</p>
+          <div className="import-intro"><div><h2>从文件中带入收藏</h2><p>先选择来源和文件，核对预览后再导入。重复记录会验证并合并。</p></div><span className="page-counter">支持 4 种来源</span></div>
+          <div className="import-source-grid">
+            {FILE_KINDS.map(k => <button key={k.key} type="button" className="import-source-card glass" onClick={() => void pickFile(k.key)} disabled={busy} aria-label={`选择 ${k.label}`}>
+              <span className={`source-symbol source-${k.key}`}>{k.key === 'mal' ? 'M' : k.key === 'bangumi' ? 'B' : k.key === 'anilist' ? 'A' : 'K'}</span><span className="source-card-info"><strong>{k.key === 'mal' ? 'MyAnimeList' : k.key === 'bangumi' ? 'Bangumi' : k.key === 'anilist' ? 'AniList' : 'Kitsu'}</strong><small>{k.label}</small></span><span className="source-card-arrow">{busy ? '处理中…' : '选择文件 →'}</span>
+            </button>)}
           </div>
-          <div className="import-actions">
-            {FILE_KINDS.map((k) => (
-              <button key={k.key} className={`btn ${k.key === 'mal' ? 'primary' : 'ghost'}`} onClick={() => void pickFile(k.key)} disabled={busy}>
-                {busy ? '处理中…' : `选择 ${k.label}`}
-              </button>
-            ))}
-          </div>
+          <div className="import-options glass"><label>AniList 评分满分<select aria-label="AniList 评分满分" className="select select-sm" value={anilistScoreScale} onChange={e => setAnilistScoreScale(Number(e.target.value))}>{[10, 100, 5, 3].map(scale => <option key={scale} value={scale}>{scale} 分</option>)}</select></label><span>导入 AniList 前，请与文件中的评分制保持一致。</span></div>
+          <details className="glass import-help"><summary>如何准备导出文件？</summary><div><p><strong>MyAnimeList</strong>：使用 Export 导出的 XML，支持番剧与漫画。</p><p><strong>Bangumi</strong>：使用收藏 CSV，需包含标题或名称列，来源 ID 可用于合并重复记录。</p><p><strong>AniList</strong>：支持含作品、评分与进度的 JSON；导入前选择对应评分满分。</p><p><strong>Kitsu</strong>：使用收藏 CSV，支持类型、状态、进度和评分等字段。</p></div></details>
 
           {rows.length > 0 && (
             <div className="glass import-preview">
               <div className="import-preview-head">
-                <h3>导入预览（{kindLabel}）</h3>
+                <div><h3>核对导入记录</h3><p className="preview-summary">{kindLabel} · 共 {rows.length} 条 · 已选 {selectedCount} 条 · {rows.filter(r => r.conflict).length} 条已有记录</p></div>
                 <label className="check-label">
                   <input type="checkbox" checked={selectedCount === rows.length} onChange={(e) => toggleAll(e.target.checked)} />
                   全选
                 </label>
               </div>
-              <div className="table-wrap">
+              <div className="table-wrap import-table-scroll" tabIndex={0} aria-label="导入记录预览">
                 <table>
                   <thead>
                     <tr>
@@ -329,7 +313,7 @@ export default function ImportPage() {
                         <td>
                           <input
                             type="checkbox"
-                            checked={r.selected}
+                            aria-label={`选择导入${r.title}`} checked={r.selected}
                             onChange={(e) => updateRow(i, { selected: e.target.checked })}
                           />
                         </td>
@@ -337,7 +321,7 @@ export default function ImportPage() {
                         <td>
                           <select
                             className="select select-sm"
-                            value={r.category}
+                            aria-label={`${r.title}的类别`} value={r.category}
                             onChange={(e) => updateRow(i, { category: e.target.value as Category })}
                           >
                             {CATEGORIES.map((c) => (
@@ -350,7 +334,7 @@ export default function ImportPage() {
                           {r.category === 'anime' ? (
                             <select
                               className="select select-sm"
-                              value={r.season ?? ''}
+                              aria-label={`${r.title}的季度`} value={r.season ?? ''}
                               onChange={(e) => updateRow(i, { season: (e.target.value || null) as Season | null })}
                             >
                               <option value="">未知</option>
@@ -365,7 +349,7 @@ export default function ImportPage() {
                         <td>
                           <select
                             className="select select-sm"
-                            value={r.status}
+                            aria-label={`${r.title}的状态`} value={r.status}
                             onChange={(e) => updateRow(i, { status: e.target.value as Status })}
                           >
                             {STATUSES.map((s) => (
@@ -395,17 +379,13 @@ export default function ImportPage() {
 
       {tab === 'api' && (
         <div className="import-api">
-          <div className="glass import-tip">
-            <h3>API 搜索</h3>
-            <p><strong>Bangumi</strong>：按关键词搜索全部类别，自动带出简介、封面、评分、总集数/卷数与链接（含 Bangumi ID，重复添加会自动合并）；单次最多返回 {settings.searchLimit} 条，可再按类别筛选结果。</p>
-            <p><strong>VNDB</strong>：按关键词搜索 Galgame，自动带出简介、封面、评分与 VNDB 链接（含 VNDB ID，重复添加会自动合并）；单次最多返回 {settings.searchLimit} 条。</p>
-          </div>
-          <div className="api-search-bar glass">
+          <div className="import-intro"><div><h2>搜索作品，补全信息</h2><p>Bangumi 支持番剧、漫画与游戏，VNDB 专注 Galgame。先预览，再加入作品库。</p></div></div>
+          <div className="api-search-bar glass" role="search">
             <div className="filter-group">
-              <button type="button" className={`chip ${apiSource === 'bangumi' ? 'active' : ''}`} onClick={() => { setApiSource('bangumi'); setApiCategory('all'); setApiResults(null); setApiError(''); }}>
+              <button type="button" className={`chip ${apiSource === 'bangumi' ? 'active' : ''}`} aria-pressed={apiSource === 'bangumi'} onClick={() => changeSource('bangumi')}>
                 Bangumi
               </button>
-              <button type="button" className={`chip ${apiSource === 'vndb' ? 'active' : ''}`} onClick={() => { setApiSource('vndb'); setApiCategory('all'); setApiResults(null); setApiError(''); }}>
+              <button type="button" className={`chip ${apiSource === 'vndb' ? 'active' : ''}`} aria-pressed={apiSource === 'vndb'} onClick={() => changeSource('vndb')}>
                 VNDB
               </button>
             </div>
@@ -428,9 +408,9 @@ export default function ImportPage() {
               <input
                 className="input"
                 placeholder="输入作品名称…"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void doSearch(); }}
+                aria-label="搜索在线作品" value={keyword}
+                onChange={(e) => { invalidateSearch(); setKeyword(e.target.value); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doSearch(); }}
               />
               <button className="btn primary" onClick={() => void doSearch()} disabled={apiLoading}>
                 {apiLoading ? '搜索中…' : '搜索'}
@@ -438,6 +418,7 @@ export default function ImportPage() {
             </div>
           </div>
 
+          {!apiResults && !apiLoading && !apiError && <div className="api-welcome glass"><span className="page-symbol"><Icon name="search" size={26} /></span><h3>下一部喜欢的作品，从这里开始</h3><p>输入作品名称，获取简介、封面、评分与作品来源。</p><div><span>Bangumi</span><span>VNDB</span><span>最多 {settings.searchLimit} 条结果</span></div></div>}
           {apiError && <div className="msg msg-error">{apiError}</div>}
 
           {apiResults && apiResults.length > 0 && shownApiResults && shownApiResults.length === 0 && (
@@ -464,7 +445,7 @@ export default function ImportPage() {
                   <div className="api-row" key={isBangumiResults ? `b-${bg.id}` : `v-${vn.id}`}>
                     {image ? <img className="api-thumb" src={image} alt="" loading="lazy" onError={(e) => { (e.target as HTMLImageElement).style.visibility = 'hidden'; }} /> : <div className="api-thumb api-thumb-empty">无图</div>}
                     <div className="api-info">
-                      <div className="api-title">{title}</div>
+                      <div className="api-title" title={title}>{title}</div>
                       <div className="api-sub">
                         <span>{year}</span>
                         {score != null && <span className="api-score">★ {score}</span>}
