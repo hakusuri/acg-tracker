@@ -9,8 +9,10 @@ const read=file=>fs.readFileSync(path.join(root,file),'utf8').replace(/^\uFEFF/,
 function peVersion(data) {
   const marker=Buffer.from('bd04effe','hex');
   for(let offset=data.indexOf(marker);offset>=0;offset=data.indexOf(marker,offset+4)) {
-    if(offset+24>data.length||data.readUInt32LE(offset+4)!==0x10000)continue;
+    // NSIS emits structure version 0; Tauri emits 0x10000. Windows accepts both.
+    if(offset+24>data.length||![0,0x10000].includes(data.readUInt32LE(offset+4)))continue;
     const ms=data.readUInt32LE(offset+8),ls=data.readUInt32LE(offset+12);
+    if(ms!==data.readUInt32LE(offset+16)||ls!==data.readUInt32LE(offset+20))continue;
     return `${ms>>>16}.${ms&65535}.${ls>>>16}`;
   }
   throw Error('Executable lacks fixed Windows version information');
