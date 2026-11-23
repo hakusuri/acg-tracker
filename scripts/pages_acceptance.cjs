@@ -52,7 +52,11 @@ async function wait(fn, label, timeout = 20000) {
     assert.ok(result.scroll <= result.width, `${label}: ${JSON.stringify(result)}`);
   };
   await send('Runtime.enable');
-  await wait(() => evaluate("!!document.querySelector('.work-card')"), 'library');
+  await wait(() => evaluate("!!document.querySelector('.library-filters')"), 'library');
+  await evaluate('sessionStorage.clear()');
+  await send('Page.enable');
+  await send('Page.reload', { ignoreCache: true });
+  await wait(() => evaluate("!!document.querySelector('.work-card')"), 'library after clearing QA browsing state');
   await evaluate("Object.keys(localStorage).filter(k=>k.startsWith('acg:work-draft:')).forEach(k=>localStorage.removeItem(k))");
   await route('/', '.work-card');
   const info = await storage('info');
@@ -62,16 +66,16 @@ async function wait(fn, label, timeout = 20000) {
   const record = name => report.interactions.push(name);
 
   await input('[aria-label="作品状态"]', 'watching', 'select');
-  await wait(() => evaluate("document.querySelectorAll('.work-card').length") .then(n => n === originals.filter(w => w.status === 'watching').length), 'status count');
+  await wait(() => evaluate("document.querySelectorAll('.work-card').length") .then(n => n === Math.min(120, originals.filter(w => w.status === 'watching').length)), 'status count');
   record('status filter matches database records');
   await click('重置筛选');
   await input('[aria-label="搜索作品"]', 'no-match-ui-qa-92837');
   await wait(() => evaluate("document.body.innerText.includes('没有符合条件的作品')"), 'empty search');
   await click('清除筛选');
-  await wait(() => evaluate("document.querySelectorAll('.work-card').length").then(n => n === originals.length), 'reset');
+  await wait(() => evaluate("document.querySelectorAll('.work-card').length").then(n => n === Math.min(120, originals.length)), 'reset');
   record('empty state and resetting filters');
   await evaluate("document.querySelector('[aria-label=列表视图]').click()");
-  await wait(() => evaluate("document.querySelectorAll('.list-card').length").then(n => n === originals.length), 'list');
+  await wait(() => evaluate("document.querySelectorAll('.list-card').length").then(n => n === Math.min(120, originals.length)), 'list');
   await capture('home-list-light');
   await evaluate("document.querySelector('[aria-label=网格视图]').click()");
   await wait(() => evaluate("!!document.querySelector('.work-card')"), 'grid');
@@ -187,6 +191,9 @@ async function wait(fn, label, timeout = 20000) {
   const after = await storage('list_works');
   assert.ok(originals.every(w=>after.some(a=>a.id===w.id && a.title===w.title)));
   report.reliability = await require('./reliability_checks.cjs')({evaluate, send, storage, click, input, route, capture, wait, sleep, config, qaId, originals});
+  report.libraryWorkflow = await require('./library_workflow_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
+  const originalsAfterWorkflows=await storage('list_works');
+  assert.ok(originals.every(w=>originalsAfterWorkflows.some(a=>a.id===w.id&&a.title===w.title)));
   // All original IDs/titles were checked above. Only clear the private, disposable QA fixture.
   const privateInfo = await storage('info');
   assert.equal(path.resolve(privateInfo.directory), path.join(config.case, 'review', 'data'));

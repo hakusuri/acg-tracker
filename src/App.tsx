@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { HashRouter, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom';
+import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import WorkForm from './components/WorkForm';
 import BackupNotice from './components/BackupNotice';
 import { startBackup, openLibrary, toAssetUrl } from './lib/api';
@@ -14,6 +14,7 @@ import ImportPage from './pages/ImportPage';
 import SettingsPage from './pages/SettingsPage';
 import StatsPage from './pages/StatsPage';
 import TimelinePage from './pages/TimelinePage';
+import HealthPage from './pages/HealthPage';
 
 function TopBar() {
   const navigate = useNavigate();
@@ -60,6 +61,8 @@ function TopBar() {
 }
 
 function AppInner() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => { if (pathname !== '/') window.scrollTo(0, 0); }, [pathname]);
   const { settings, loaded, error, reload } = useSettings();
   const appReady = loaded;
   const [libraryVersion, setLibraryVersion] = useState(0);
@@ -121,6 +124,7 @@ function AppInner() {
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/import" element={<ImportPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/health" element={<HealthPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

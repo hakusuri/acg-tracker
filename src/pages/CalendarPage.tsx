@@ -5,11 +5,11 @@ import WorkForm from '../components/WorkForm';
 import type { WorkFormPrefill } from '../components/WorkForm';
 import { downloadCover, fetchBangumiSubject } from '../lib/api';
 import type { ApiRequestConfig } from '../lib/api';
-import { listWorks, onWorksChanged } from '../lib/db';
+import { listWorkCards, onWorksChanged } from '../lib/db';
 import { buildBangumiPrefill } from '../lib/prefills';
 import { useCalendar } from '../lib/useCalendar';
 import { useSettings } from '../lib/settings';
-import type { CalendarDay, CalendarItem, Category, Work } from '../types';
+import type { CalendarDay, CalendarItem, Category, WorkCard } from '../types';
 
 const WEEK_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
@@ -39,7 +39,7 @@ export default function CalendarPage() {
   const [search, setSearch] = useState('');
   const [selectedDay, setSelectedDay] = useState<number | 'all'>('all');
   const [onlyMine, setOnlyMine] = useState(false);
-  const [works, setWorks] = useState<Work[]>([]);
+  const [works, setWorks] = useState<WorkCard[]>([]);
   const [prefill, setPrefill] = useState<WorkFormPrefill | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,7 @@ export default function CalendarPage() {
 
   useEffect(() => {
     let active = true;
-    const loadWorks = () => void listWorks().then(w => { if (active) setWorks(w); }).catch(e => { if (active) setError(String(e)); });
+    const loadWorks = () => void listWorkCards().then(w => { if (active) setWorks(w); }).catch(e => { if (active) setError(String(e)); });
     loadWorks();
     const off = onWorksChanged(loadWorks);
     return () => { active = false; off(); };
@@ -202,7 +202,7 @@ export default function CalendarPage() {
         onClose={() => setQuickOpen(false)}
         onSaved={() => {
           setQuickOpen(false);
-          void listWorks().then(setWorks).catch(() => undefined);
+          void listWorkCards().then(setWorks).catch(() => undefined);
         }}
       />
     </div>

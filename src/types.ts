@@ -91,6 +91,17 @@ export interface WorkInput {
   anilist_id?: number | null;
 }
 
+/** Summary rows deliberately exclude long synopsis, notes and links. */
+export type WorkCard = Pick<Work, 'id' | 'revision' | 'library_id' | 'library_generation' | 'title' | 'category' | 'year' | 'season' | 'status' | 'total_count' | 'current_count' | 'count_unit' | 'rating' | 'my_rating' | 'tags' | 'cover_path' | 'cover_url' | 'created_at' | 'updated_at' | 'bangumi_id'>;
+
+export interface WorkStats {
+  totals: { total: number; watching: number; completed: number; avg: number | null };
+  categories: Array<{ category: Category; value: number; minutes: number }>;
+  states: Array<{ status: Status; value: number }>;
+  years: Array<{ year: number; value: number }>;
+  seasons: Array<{ year: number; season: Season; value: number }>;
+}
+
 export interface LinkItem {
   label: string;
   url: string;

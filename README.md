@@ -31,7 +31,7 @@ npm run tauri build  # 打包 Windows 安装程序（NSIS）
 
 打包产物：
 
-- 安装程序：`src-tauri/target/release/bundle/nsis/ACG Tracker_0.3.5_x64-setup.exe`（完整打包后生成）
+- 安装程序：`src-tauri/target/release/bundle/nsis/ACG Tracker_0.3.6_x64-setup.exe`（完整打包后生成）
 - 便携版：`src-tauri/target/release/acg-tracker.exe`（需系统已安装 WebView2 运行时，Win10/11 一般自带）
 
 以上发布产物同时整理在项目根目录的 outputs/ 文件夹中。
@@ -54,6 +54,8 @@ npm run tauri build  # 打包 Windows 安装程序（NSIS）
 0.3.4 统一作品库、日历、动态、统计、导入、详情页和作品编辑弹窗的布局；改善筛选、长标题、进度显示与深浅主题。详见 [界面优化说明](docs/ui-0.3.4.md)。
 
 0.3.5 增加编辑误关保护和本机草稿恢复，防止在线搜索旧响应覆盖新结果，修复封面本地优先与失败回退，并补充独立安装升级、恢复及跨盘迁移验收。详见 [可靠性改进说明](docs/reliability-0.3.5.md)。
+
+0.3.6 保留返回作品库时的筛选和浏览位置，增加资料库健康检查与安全修复预览，采用精简列表读取、分批加载和数据库统计聚合，并加入持续集成及发布校验。详见 [资料库工作流与性能改进](docs/library-workflow-0.3.6.md)。
 
 ## 说明
 

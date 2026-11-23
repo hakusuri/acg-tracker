@@ -2,30 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import PageHeader from '../components/PageHeader';
 import { BarChart, DonutChart } from '../components/Charts';
 import { CATEGORIES, CATEGORY_COLORS, CATEGORY_LABELS, SEASON_LABELS, STATUSES, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
-import { formatMinutes, listWorks, onWorksChanged } from '../lib/db';
-import type { Work } from '../types';
-
-const MIN_PER_EP = 24;
-const MIN_PER_VOL_MANGA = 150;
-const MIN_PER_VOL_LN = 240;
-
-/** 时长估算：番剧按集×24分钟，漫画/轻小说按卷估算，Galgame 使用实测游玩时长。 */
-function durationMinutes(w: Work): number {
-  if (w.count_unit === 'chapter') return 0;
-  if (w.category === 'anime') {
-    const n = (w.status === 'completed' ? w.total_count : w.current_count) ?? w.current_count ?? 0;
-    return n * MIN_PER_EP;
-  }
-  if (w.category === 'manga') {
-    const n = (w.status === 'completed' ? w.total_count : w.current_count) ?? 0;
-    return n * MIN_PER_VOL_MANGA;
-  }
-  if (w.category === 'light_novel') {
-    const n = (w.status === 'completed' ? w.total_count : w.current_count) ?? 0;
-    return n * MIN_PER_VOL_LN;
-  }
-  return w.playtime_minutes ?? 0;
-}
+import { formatMinutes, getWorkStats, onWorksChanged } from '../lib/db';
+import type { WorkStats } from '../types';
 
 function formatHours(mins: number): string {
   if (mins <= 0) return '—';
@@ -38,59 +16,25 @@ function formatHours(mins: number): string {
 }
 
 export default function StatsPage() {
-  const [works, setWorks] = useState<Work[]>([]);
+  const [snapshot, setSnapshot] = useState<WorkStats | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [error, setError] = useState('');
   const refresh = useCallback(async () => {
-    try { setWorks(await listWorks()); setError(''); }
+    try { setSnapshot(await getWorkStats()); setError(''); }
     catch (e) { setError(`统计加载失败：${String(e)}`); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void refresh(); return onWorksChanged(() => void refresh()); }, [refresh]);
 
   const stats = useMemo(() => {
-    const byCategory = CATEGORIES.map((c) => ({
-      label: CATEGORY_LABELS[c],
-      value: works.filter((w) => w.category === c).length,
-      color: CATEGORY_COLORS[c],
-    }));
-    const byStatus = STATUSES.map((s) => ({
-      label: STATUS_LABELS[s],
-      value: works.filter((w) => w.status === s).length,
-      color: STATUS_COLORS[s],
-    }));
-    const yearMap = new Map<number, number>();
-    for (const w of works) {
-      if (w.year != null) yearMap.set(w.year, (yearMap.get(w.year) ?? 0) + 1);
-    }
-    const byYear = Array.from(yearMap.entries())
-      .sort((a, b) => b[0] - a[0])
-      .map(([label, value]) => ({ label: String(label), value, color: '#7c9cff' }));
-    const seasonMap = new Map<string, number>();
-    for (const w of works) {
-      if (w.category === 'anime' && w.year != null && w.season) {
-        const key = `${w.year} ${SEASON_LABELS[w.season]}`;
-        seasonMap.set(key, (seasonMap.get(key) ?? 0) + 1);
-      }
-    }
-    const bySeason = Array.from(seasonMap.entries())
-      .sort((a, b) => b[0].localeCompare(a[0]))
-      .map(([label, value]) => ({ label, value, color: '#a78bfa' }));
-    const rated = works.filter((w) => w.my_rating != null || w.rating != null);
-    const avg =
-      rated.length > 0
-        ? rated.reduce((sum, w) => sum + (w.my_rating ?? w.rating ?? 0), 0) / rated.length
-        : null;
-
-    const durations = CATEGORIES.map((c) => ({
-      label: CATEGORY_LABELS[c],
-      value: works.filter((w) => w.category === c).reduce((sum, w) => sum + durationMinutes(w), 0),
-      color: CATEGORY_COLORS[c],
-    }));
-    const totalMinutes = durations.reduce((sum, d) => sum + d.value, 0);
-    return { completed: works.filter(w => w.status === 'completed').length, watching: works.filter(w => w.status === 'watching').length, byCategory, byStatus, byYear, bySeason, total: works.length, avg, durations, totalMinutes };
-  }, [works]);
+    const byCategory = CATEGORIES.map(category => ({ label: CATEGORY_LABELS[category], value: snapshot?.categories.find(row => row.category === category)?.value || 0, color: CATEGORY_COLORS[category] }));
+    const byStatus = STATUSES.map(status => ({ label: STATUS_LABELS[status], value: snapshot?.states.find(row => row.status === status)?.value || 0, color: STATUS_COLORS[status] }));
+    const byYear = (snapshot?.years || []).map(row => ({ label: String(row.year), value: row.value, color: '#7c9cff' }));
+    const bySeason = (snapshot?.seasons || []).map(row => ({ label: `${row.year} ${SEASON_LABELS[row.season] || row.season}`, value: row.value, color: '#a78bfa' })).sort((a,b) => b.label.localeCompare(a.label));
+    const durations = CATEGORIES.map(category => ({ label: CATEGORY_LABELS[category], value: snapshot?.categories.find(row => row.category === category)?.minutes || 0, color: CATEGORY_COLORS[category] }));
+    return { total: snapshot?.totals.total || 0, watching: snapshot?.totals.watching || 0, completed: snapshot?.totals.completed || 0, avg: snapshot?.totals.avg ?? null, byCategory, byStatus, byYear, bySeason, durations, totalMinutes: durations.reduce((sum,row) => sum+row.value,0) };
+  }, [snapshot]);
 
   if (loading) return <div className="loading">正在加载…</div>;
 

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { ActivityEntry, PlaySession, Work, WorkInput } from '../types';
+import type { ActivityEntry, PlaySession, Work, WorkCard, WorkInput, WorkStats } from '../types';
 
 /** Mutations commit as one transaction, serialized with file maintenance in Rust. */
 export const storage = <T>(operation: string, args: Record<string, unknown> = {}) =>
@@ -13,6 +13,8 @@ export function onWorksChanged(cb: () => void): () => void {
   return () => window.removeEventListener('works-changed', cb);
 }
 export const listWorks = () => storage<Work[]>('list_works');
+export const listWorkCards = () => storage<WorkCard[]>('list_work_cards');
+export const getWorkStats = () => storage<WorkStats>('work_stats');
 export const getWork = (id: number) => storage<Work | null>('get_work', { id });
 export const listActivity = (limit = 300) => storage<ActivityEntry[]>('list_activity', { limit });
 export const listActivityByWork = (workId: number, limit = 10) => storage<ActivityEntry[]>('list_activity', { workId, limit });
@@ -32,7 +34,7 @@ export async function updateWork(id: number, input: WorkInput): Promise<void> {
 export async function updateCover(id: number, coverPath: string, original: Work): Promise<void> {
   await storage('update_work', { id, patch: { cover_path: coverPath }, expectedLibraryId: original.library_id, expectedGeneration: original.library_generation }); emitWorksChanged();
 }
-export async function incrementProgress(id: number, original: Work): Promise<void> {
+export async function incrementProgress(id: number, original: Pick<Work, 'library_id' | 'library_generation'>): Promise<void> {
   await storage('increment_progress', { id, expectedLibraryId: original.library_id, expectedGeneration: original.library_generation }); emitWorksChanged();
 }
 export async function deleteWork(id: number, original: Work): Promise<void> {

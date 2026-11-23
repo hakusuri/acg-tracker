@@ -1,21 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader, { Icon } from '../components/PageHeader';
 import CoverImage from '../components/CoverImage';
 import EmptyState from '../components/EmptyState';
 import { useCalendar } from '../lib/useCalendar';
 import { CATEGORIES, CATEGORY_COLORS, CATEGORY_LABELS, progressUnit, STATUSES, SEASONS, SEASON_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
-import { incrementProgress, listWorks, onWorksChanged } from '../lib/db';
+import { getLibraryInfo, incrementProgress, listWorkCards, onWorksChanged } from '../lib/db';
 import { requestAddWork } from '../lib/events';
 import { seedSampleData } from '../lib/seed';
 import { useSettings } from '../lib/settings';
 import type { SortKey } from '../lib/settings';
-import type { Category, Season, Status, Work } from '../types';
+import { emptyLibraryView, LIBRARY_BATCH, loadLibraryView, saveLibraryView } from '../lib/libraryView';
+import type { LibraryView } from '../lib/libraryView';
+import type { Category, Season, Status, WorkCard } from '../types';
 
 type CategoryFilter = Category | 'all';
 type SeasonFilter = Season | 'all';
+const sessionStore = () => { try { return window.sessionStorage; } catch { return null; } };
 
-function progressText(w: Work): string {
+function progressText(w: WorkCard): string {
   const unit = progressUnit(w);
   const cur = w.current_count != null ? w.current_count : 0;
   return w.total_count != null ? `${cur} / ${w.total_count} ${unit}` : `${cur} ${unit}`;
@@ -24,36 +27,69 @@ function progressText(w: Work): string {
 export default function HomePage() {
   const navigate = useNavigate();
   const { settings, update } = useSettings();
-  const [works, setWorks] = useState<Work[]>([]);
+  const [works, setWorks] = useState<WorkCard[]>([]);
   const [loading, setLoading] = useState(true);
-  const [category, setCategory] = useState<CategoryFilter>('all');
-  const [year, setYear] = useState<number | 'all'>('all');
-  const [season, setSeason] = useState<SeasonFilter>('all');
-  const [status, setStatus] = useState<Status | 'all'>('all');
+  const [view, setView] = useState(() => emptyLibraryView(settings.defaultSort));
+  const { category, year, season, status, search, tagFilter, sort } = view;
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [tagFilter, setTagFilter] = useState('all');
-  const [sort, setSort] = useState<SortKey>(settings.defaultSort);
+  const libraryRef = useRef('');
+  const viewRef = useRef(view); viewRef.current = view;
+  const scrollRef = useRef(0);
+  const restoreScroll = useRef<number | null>(null);
+  const requestRef = useRef(0);
+  const savePosition = useCallback(() => {
+    if (libraryRef.current) saveLibraryView(sessionStore(), libraryRef.current, { ...viewRef.current, scrollY: scrollRef.current });
+  }, []);
+  useLayoutEffect(() => {
+    const scroll = () => { scrollRef.current = window.scrollY; };
+    window.addEventListener('scroll', scroll, { passive: true });
+    window.addEventListener('pagehide', savePosition);
+    return () => { savePosition(); window.removeEventListener('scroll', scroll); window.removeEventListener('pagehide', savePosition); };
+  }, [savePosition]);
+  useEffect(() => { savePosition(); }, [view, savePosition]);
+  const patchFilter = (patch: Partial<LibraryView>) => {
+    restoreScroll.current = null; scrollRef.current = 0;
+    setView(current => ({ ...current, ...patch, visible: LIBRARY_BATCH, scrollY: 0 }));
+    window.scrollTo(0, 0);
+  };
+  const setCategory = (value: CategoryFilter) => patchFilter({ category: value });
+  const setYear = (value: number | 'all') => patchFilter({ year: value });
+  const setSeason = (value: SeasonFilter) => patchFilter({ season: value });
+  const setStatus = (value: Status | 'all') => patchFilter({ status: value });
+  const setSearch = (value: string) => patchFilter({ search: value });
+  const setTagFilter = (value: string) => patchFilter({ tagFilter: value });
+  const setSort = (value: SortKey) => patchFilter({ sort: value });
+  const openWork = (id: number) => { scrollRef.current = window.scrollY; savePosition(); navigate(`/work/${id}`); };
   const [seedBusy, setSeedBusy] = useState(false);
   const calendar = useCalendar();
   const airingIds = useMemo(() => new Set(calendar.days?.flatMap(d => d.items.map(i => i.id)) ?? []), [calendar.days]);
   const airingLoaded = !calendar.loading;
 
   const refresh = useCallback(async () => {
+    const request = ++requestRef.current;
     try {
-      setWorks(await listWorks());
-      setError('');
-    } catch (e) {
-      setError(`作品库加载失败：${String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      const [info, rows] = await Promise.all([getLibraryInfo(), listWorkCards()]);
+      if (request !== requestRef.current) return;
+      if (libraryRef.current !== info.libraryId) {
+        libraryRef.current = info.libraryId;
+        const restored = loadLibraryView(sessionStore(), info.libraryId, settings.defaultSort);
+        scrollRef.current = restored.scrollY; restoreScroll.current = restored.scrollY; setView(restored);
+      }
+      setWorks(rows); setError('');
+    } catch (e) { if (request === requestRef.current) setError(`作品库加载失败：${String(e)}`); }
+    finally { if (request === requestRef.current) setLoading(false); }
+  }, [settings.defaultSort]);
 
   useEffect(() => {
-    void refresh();
-    return onWorksChanged(() => void refresh());
+    void refresh(); const off = onWorksChanged(() => void refresh());
+    return () => { requestRef.current++; off(); };
   }, [refresh]);
+  useLayoutEffect(() => {
+    if (loading || restoreScroll.current === null) return;
+    const target = restoreScroll.current;
+    const frame = requestAnimationFrame(() => { window.scrollTo(0, target); scrollRef.current = window.scrollY; restoreScroll.current = null; });
+    return () => cancelAnimationFrame(frame);
+  }, [loading, works.length, view]);
 
   const years = useMemo(
     () => Array.from(new Set(works.map((w) => w.year).filter((y): y is number => y != null))).sort((a, b) => b - a),
@@ -101,6 +137,8 @@ export default function HomePage() {
     return list;
   }, [works, category, status, year, season, tagFilter, search, sort]);
 
+  const visibleWorks = filtered.slice(0, view.visible);
+
   const airingCount = useMemo(
     () =>
       works.filter(
@@ -120,7 +158,7 @@ export default function HomePage() {
     }
   };
 
-  const bump = async (w: Work) => {
+  const bump = async (w: WorkCard) => {
     const cur = w.current_count ?? 0;
     const cap = w.total_count ?? Infinity;
     const next = Math.min(cap, cur + 1);
@@ -128,14 +166,7 @@ export default function HomePage() {
     try { await incrementProgress(w.id, w); } catch (e) { setError(`进度更新失败：${String(e)}`); }
   };
 
-  const clearFilters = () => {
-    setCategory('all');
-    setStatus('all');
-    setYear('all');
-    setSeason('all');
-    setTagFilter('all');
-    setSearch('');
-  };
+  const clearFilters = () => patchFilter({ ...emptyLibraryView(sort) });
 
   if (loading) return <div className="loading">正在加载…</div>;
 
@@ -250,18 +281,19 @@ export default function HomePage() {
         </EmptyState>
       ) : settings.viewMode === 'list' ? (
         <div className="work-list">
-          {filtered.map((w) => {
+          {visibleWorks.map((w) => {
             const remaining = w.status === 'watching' && w.total_count != null ? w.total_count - (w.current_count ?? 0) : 0;
             const isAiring = w.category === 'anime' && w.status === 'watching' && w.bangumi_id != null && airingIds.has(w.bangumi_id);
             return (
               <div
                 key={w.id}
+                data-work-id={w.id}
                 className="list-card glass"
                 role="button"
                 tabIndex={0}
-                onClick={() => navigate(`/work/${w.id}`)}
+                onClick={() => openWork(w.id)}
                 onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); navigate(`/work/${w.id}`); }
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openWork(w.id); }
                 }}
               >
                 <div className="list-cover">
@@ -305,18 +337,19 @@ export default function HomePage() {
         </div>
       ) : (
         <div className="work-grid">
-          {filtered.map((w) => {
+          {visibleWorks.map((w) => {
             const remaining = w.status === 'watching' && w.total_count != null ? w.total_count - (w.current_count ?? 0) : 0;
             const isAiring = w.category === 'anime' && w.status === 'watching' && w.bangumi_id != null && airingIds.has(w.bangumi_id);
             return (
               <div
                 key={w.id}
+                data-work-id={w.id}
                 className="work-card glass"
                 role="button"
                 tabIndex={0}
-                onClick={() => navigate(`/work/${w.id}`)}
+                onClick={() => openWork(w.id)}
                 onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); navigate(`/work/${w.id}`); }
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openWork(w.id); }
                 }}
               >
                 <div className="work-cover">
@@ -359,6 +392,7 @@ export default function HomePage() {
           })}
         </div>
       )}
+      {filtered.length > visibleWorks.length && <div className="library-load-more"><span>已加载 {visibleWorks.length} / {filtered.length} 部作品</span><button type="button" className="btn ghost" onClick={() => setView(current => ({ ...current, visible: current.visible + LIBRARY_BATCH }))}>继续加载 {Math.min(LIBRARY_BATCH, filtered.length - visibleWorks.length)} 部</button></div>}
     </div>
   );
 }

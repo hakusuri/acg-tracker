@@ -1,12 +1,12 @@
 use super::*;
 
-struct Fixture {
-    base: PathBuf,
-    pool: SqlitePool,
+pub(super) struct Fixture {
+    pub(super) base: PathBuf,
+    pub(super) pool: SqlitePool,
     _lock: File,
 }
 impl Fixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let base = test_directory();
         let (pool, lock) = open_library(&base).await.unwrap();
         Self {
@@ -15,7 +15,7 @@ impl Fixture {
             _lock: lock,
         }
     }
-    async fn call(&self, operation: &str, args: Value) -> Result<Value> {
+    pub(super) async fn call(&self, operation: &str, args: Value) -> Result<Value> {
         let mut tx = self.pool.begin().await.map_err(error)?;
         match dispatch(&mut tx, operation, &args, &self.base, 1).await {
             Ok(value) => {
@@ -28,7 +28,7 @@ impl Fixture {
             }
         }
     }
-    async fn insert(&self, title: &str) -> i64 {
+    pub(super) async fn insert(&self, title: &str) -> i64 {
         self.call("insert_work", json!({"input":{"title":title,"category":"galgame","status":"watching","game_path":"game.exe"}})).await.unwrap().as_i64().unwrap()
     }
     async fn count(&self, table: &str) -> i64 {
@@ -39,7 +39,7 @@ impl Fixture {
     }
 }
 
-fn test_directory() -> PathBuf {
+pub(super) fn test_directory() -> PathBuf {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()

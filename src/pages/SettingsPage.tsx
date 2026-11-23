@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import GlassModal from '../components/GlassModal';
@@ -105,8 +106,10 @@ function formatTime(iso: string | null): string {
 }
 
 export default function SettingsPage() {
+  const navigate=useNavigate();
+  const [params]=useSearchParams();
   const { settings, update, reload } = useSettings();
-  const [section, setSection] = useState<SettingsSection>('appearance');
+  const [section, setSection] = useState<SettingsSection>(() => SETTINGS_SECTIONS.some(s=>s.id===params.get('section'))?params.get('section') as SettingsSection:'appearance');
   const [dataDir, setDataDir] = useState('');
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -613,6 +616,9 @@ export default function SettingsPage() {
               <SettingRow label="迁移到新目录" desc="整体复制资料库，原目录保留；不会覆盖已有目标库"><button className="btn ghost" type="button" onClick={() => void pickDataDir()} disabled={busy || backupRunning}>选择新目录</button></SettingRow>
               <SettingRow label="打开已有资料库" desc="切换到其他便携版或安装版的数据目录"><button className="btn ghost" type="button" onClick={() => void pickExistingLibrary()} disabled={busy || backupRunning}>选择资料库</button></SettingRow>
               {settings.dataDir && settings.dataDir !== dataDir && <SettingRow label="恢复默认位置" desc="打开程序默认资料库，自定义目录中的文件保留"><button className="btn ghost" type="button" onClick={() => void resetDataDir()} disabled={busy || backupRunning}>恢复默认</button></SettingRow>}
+            </section>
+            <section className="glass settings-section">
+              <div className="settings-card-head"><div><h2>资料库体检</h2><p>核对历史数据、来源 ID 与封面；修复前预览并保留安全快照。</p></div><button className="btn ghost" type="button" onClick={()=>navigate('/health')}>健康检查</button></div>
             </section>
             <section className="glass settings-section">
               <div className="settings-card-head"><div><h2>导入与导出</h2><p>搬家使用完整资料库；交换作品记录使用 JSON。</p></div></div>

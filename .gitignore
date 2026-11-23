@@ -35,6 +35,7 @@ save_data/
 # 忽略架构说明
 架构说明.md
 docs/archive/outputs-architecture.md
+项目检查报告.md
 
 # Python runtime caches
 __pycache__/

@@ -14,6 +14,10 @@ use std::{
 };
 use tauri::Manager;
 mod backup;
+mod health;
+mod read_models;
+#[cfg(test)]
+mod workflow_tests;
 
 type Result<T> = std::result::Result<T, String>;
 const SCHEMA_VERSION: i64 = 1;
@@ -327,6 +331,10 @@ fn safe_relative(raw: &str) -> Option<PathBuf> {
 
 /// Known managed files become relative. Missing historical references are retained.
 fn portable_reference(base: &Path, raw: &str, kind: &str) -> Result<String> {
+    reference_with_copy(base, raw, kind, true)
+}
+
+fn reference_with_copy(base: &Path, raw: &str, kind: &str, materialize: bool) -> Result<String> {
     if raw.is_empty() || raw.starts_with("https://") || raw.starts_with("http://") {
         return Ok(raw.into());
     }
@@ -355,10 +363,10 @@ fn portable_reference(base: &Path, raw: &str, kind: &str) -> Result<String> {
         let extension = source.extension().and_then(|v| v.to_str()).unwrap_or("img");
         let relative = format!("{kind}/legacy_{:x}.{extension}", hash.finish());
         let to = base.join(&relative);
-        if !to.exists() {
+        if !to.exists() && materialize {
             copy_file(&source, &to)?;
         }
-        if fs::read(to).map_err(error)? != bytes {
+        if to.exists() && fs::read(to).map_err(error)? != bytes {
             return Err("资源文件名冲突，未替换原文件".into());
         }
         return Ok(relative);
@@ -723,6 +731,10 @@ fn valid_date(raw: &str) -> bool {
 }
 
 fn normalize_work(input: &Value, base: &Path) -> Result<Value> {
+    normalize_work_with_assets(input, base, true)
+}
+
+fn normalize_work_with_assets(input: &Value, base: &Path, materialize: bool) -> Result<Value> {
     let mut out = input.as_object().cloned().ok_or("作品必须是对象")?;
     let title = string(input, "title")?.trim();
     if title.is_empty() {
@@ -867,7 +879,12 @@ fn normalize_work(input: &Value, base: &Path) -> Result<Value> {
     {
         return Err("VNDB ID 无效".into());
     }
-    let cover = portable_reference(base, out["cover_path"].as_str().unwrap_or(""), "covers")?;
+    let cover = reference_with_copy(
+        base,
+        out["cover_path"].as_str().unwrap_or(""),
+        "covers",
+        materialize,
+    )?;
     if cover.starts_with("https://") || cover.starts_with("http://") {
         if out["cover_url"].as_str().unwrap_or("").is_empty() {
             out.insert("cover_url".into(), json!(cover));
@@ -1014,13 +1031,14 @@ async fn insert_work(conn: &mut SqliteConnection, input: &Value) -> Result<i64> 
     Ok(id)
 }
 
-async fn update_work(
+async fn prepare_work_update(
     conn: &mut SqliteConnection,
     id: i64,
     patch: &Value,
     expected: Option<i64>,
     base: &Path,
-) -> Result<()> {
+    materialize: bool,
+) -> Result<(Value, Value, Vec<&'static str>)> {
     let old = work_by_id(conn, id).await?;
     if expected.is_some_and(|v| old["revision"].as_i64() != Some(v)) {
         return Err("作品已被其他操作更新，当前修改尚未保存，请重新加载后重试".into());
@@ -1037,7 +1055,11 @@ async fn update_work(
     if patch.contains_key("category") && !patch.contains_key("count_unit") {
         combined.remove("count_unit");
     }
-    let normalized = normalize_work(&Value::Object(combined), base)?;
+    let normalized = normalize_work_with_assets(
+        &Value::Object(combined),
+        base,
+        materialize && patch.contains_key("cover_path"),
+    )?;
     let identity_changed = ["bangumi_id", "vndb_id", "mal_id", "anilist_id"]
         .iter()
         .any(|key| {
@@ -1062,6 +1084,18 @@ async fn update_work(
         })
         .copied()
         .collect();
+    Ok((old, normalized, fields))
+}
+
+async fn update_work(
+    conn: &mut SqliteConnection,
+    id: i64,
+    patch: &Value,
+    expected: Option<i64>,
+    base: &Path,
+) -> Result<()> {
+    let (_, normalized, fields) =
+        prepare_work_update(conn, id, patch, expected, base, true).await?;
     if fields.is_empty() {
         return Ok(());
     }
@@ -1466,6 +1500,7 @@ pub async fn storage_command(
             return Ok(Value::Null);
         }
         "start_backup" => return backup::start(app, args).await,
+        "health_check" => return health::scan(&app, &state).await,
         _ => {}
     }
     // File maintenance is serialized, while a background resource copy permits SQL reads/writes.
@@ -1480,6 +1515,7 @@ pub async fn storage_command(
             | "delete_asset"
             | "clear_cover_files"
             | "delete_backup"
+            | "apply_repair"
     ) {
         Some(state.maintenance.lock().await)
     } else {
@@ -1584,6 +1620,28 @@ pub async fn storage_command(
     if operation == "clear_works" {
         backup_at(&inner.directory, "safety-clear-").await?;
     }
+    if operation == "apply_repair" {
+        let pool = inner.pool.as_ref().ok_or("资料库未打开")?;
+        let mut conn = pool.acquire().await.map_err(error)?;
+        let library_id: String =
+            sqlx::query_scalar("SELECT value FROM library_meta WHERE key='library_id'")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(error)?;
+        let plan = health::preview(
+            &mut conn,
+            &args,
+            &inner.directory,
+            &library_id,
+            inner.generation,
+        )
+        .await?;
+        if args["previewToken"] != plan["token"] {
+            return Err("修复内容已变化，请重新预览后确认".into());
+        }
+        drop(conn);
+        backup_at(&inner.directory, "safety-repair-").await?;
+    }
     let pool = inner.pool.as_ref().ok_or("资料库未打开")?.clone();
     let base = inner.directory.clone();
     let mut tx = pool.begin().await.map_err(error)?;
@@ -1642,6 +1700,24 @@ async fn dispatch(
         .into_iter()
         .map(|w| present_work(w, base, &library_id, generation))
         .collect::<Vec<_>>())),
+        "list_work_cards" => read_models::cards(conn, base, &library_id, generation).await,
+        "work_stats" => read_models::stats(conn).await,
+        "preview_repair" => health::preview(conn, args, base, &library_id, generation).await,
+        "apply_repair" => {
+            let plan = health::preview(conn, args, base, &library_id, generation).await?;
+            if args["previewToken"] != plan["token"] {
+                return Err("修复预览已失效，请重新预览".into());
+            }
+            update_work(
+                conn,
+                integer(args, "id")?,
+                &args["patch"],
+                args["expectedRevision"].as_i64(),
+                base,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         "get_work" => {
             let rows = query(
                 conn,
