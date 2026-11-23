@@ -170,3 +170,22 @@ fn health_managed_covers_use_canonical_paths_and_units_match_their_category() {
     assert_eq!(report["issueCounts"]["count_unit"], 1);
     assert!(report["issueCounts"]["external_cover"].is_null());
 }
+
+#[tokio::test]
+async fn legacy_empty_season_is_unassigned_in_aggregated_statistics() {
+    let f = tests::Fixture::new().await;
+    let id=f.call("insert_work",json!({"input":{"title":"Legacy unknown season","category":"anime","status":"planned","year":2024}})).await.unwrap();
+    // Simulate a historical row without weakening constraints outside this fixture.
+    sqlx::query("DROP TRIGGER works_validate_update")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE works SET season='' WHERE id=?")
+        .bind(id.as_i64().unwrap())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let stats = f.call("work_stats", json!({})).await.unwrap();
+    assert_eq!(stats["totals"]["total"], 1);
+    assert!(stats["seasons"].as_array().unwrap().is_empty());
+}

@@ -23,7 +23,7 @@ pub(super) async fn stats(conn: &mut SqliteConnection) -> Result<Value> {
     )
     .await?;
     let years=query(conn,"SELECT year,COUNT(*) AS value FROM works WHERE year IS NOT NULL GROUP BY year ORDER BY year DESC",&[]).await?;
-    let seasons=query(conn,"SELECT year,CASE WHEN season='fall' THEN 'autumn' ELSE season END AS season,COUNT(*) AS value FROM works WHERE category='anime' AND year IS NOT NULL AND season IS NOT NULL GROUP BY year,CASE WHEN season='fall' THEN 'autumn' ELSE season END",&[]).await?;
+    let seasons=query(conn,"SELECT year,CASE WHEN season='fall' THEN 'autumn' ELSE season END AS season,COUNT(*) AS value FROM works WHERE category='anime' AND year IS NOT NULL AND season IS NOT NULL AND season!='' GROUP BY year,CASE WHEN season='fall' THEN 'autumn' ELSE season END",&[]).await?;
     Ok(
         json!({"totals":totals.first(),"categories":categories,"states":states,"years":years,"seasons":seasons}),
     )
