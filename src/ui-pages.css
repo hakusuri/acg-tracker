@@ -289,6 +289,7 @@ button.brand { padding: 0; border: 0; background: transparent; color: inherit; f
 .json-preview-table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13px; }
 .json-preview-table th, .json-preview-table td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--glass-border); }
 .json-preview-table tbody th { font-weight: 400; color: var(--text-dim); }
+.json-preview-table td { background: transparent; border-radius: 0; font-variant-numeric: tabular-nums; }
 .draft-panel p { margin: 6px 0 10px; color: var(--text-dim); line-height: 1.6; }
 .draft-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .draft-actions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; }
