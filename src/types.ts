@@ -28,6 +28,7 @@ export interface WorkFormPrefill {
 
 export interface Work {
   id: number;
+  progress_detail?: number;
   revision?: number;
   library_id?: string;
   library_generation?: number;

@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import PageHeader, { Icon } from '../components/PageHeader';
 import CoverImage from '../components/CoverImage';
 import EmptyState from '../components/EmptyState';
+import RecoveryDialog from '../components/RecoveryDialog';
+import BatchEditDialog from '../components/BatchEditDialog';
+import SavedViews from '../components/SavedViews';
+import type { LibraryInfo } from '../lib/db';
 import { useCalendar } from '../lib/useCalendar';
 import { CATEGORIES, CATEGORY_COLORS, CATEGORY_LABELS, progressUnit, STATUSES, SEASONS, SEASON_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
 import { getLibraryInfo, incrementProgress, listWorkCards, onWorksChanged } from '../lib/db';
@@ -32,6 +36,12 @@ export default function HomePage() {
   const [view, setView] = useState(() => emptyLibraryView(settings.defaultSort));
   const { category, year, season, status, search, tagFilter, sort } = view;
   const [error, setError] = useState('');
+  const [libraryInfo, setLibraryInfo] = useState<LibraryInfo | null>(null);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [batchWorks, setBatchWorks] = useState<WorkCard[] | null>(null);
+  const toggleSelected = (id: number) => setSelected(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else if (next.size < 1000) next.add(id); return next; });
   const libraryRef = useRef('');
   const viewRef = useRef(view); viewRef.current = view;
   const scrollRef = useRef(0);
@@ -48,6 +58,7 @@ export default function HomePage() {
   }, [savePosition]);
   useEffect(() => { savePosition(); }, [view, savePosition]);
   const patchFilter = (patch: Partial<LibraryView>) => {
+    setSelected(new Set());
     restoreScroll.current = null; scrollRef.current = 0;
     setView(current => ({ ...current, ...patch, visible: LIBRARY_BATCH, scrollY: 0 }));
     window.scrollTo(0, 0);
@@ -75,7 +86,7 @@ export default function HomePage() {
         const restored = loadLibraryView(sessionStore(), info.libraryId, settings.defaultSort);
         scrollRef.current = restored.scrollY; restoreScroll.current = restored.scrollY; setView(restored);
       }
-      setWorks(rows); setError('');
+      setLibraryInfo(info); setWorks(rows); setSelected(new Set()); setError('');
     } catch (e) { if (request === requestRef.current) setError(`作品库加载失败：${String(e)}`); }
     finally { if (request === requestRef.current) setLoading(false); }
   }, [settings.defaultSort]);
@@ -191,6 +202,7 @@ export default function HomePage() {
               <Icon name="list" size={17} />
             </button>
           </div>
+          <button className="btn ghost" onClick={() => setRecoveryOpen(true)}>整理与恢复</button>
           <button className="btn primary" onClick={requestAddWork}><Icon name="add" size={17} />添加作品</button>
       </PageHeader>
       {error && <div className="msg msg-error" role="alert">{error}<button className="btn ghost btn-sm" onClick={() => void refresh()}>重试</button></div>}
@@ -264,7 +276,9 @@ export default function HomePage() {
         </div>
       </div>
 
-      <div className="collection-result"><span>显示 <strong>{filtered.length}</strong> 部作品{filtered.length !== works.length && ` / 共 ${works.length} 部`}</span>{(category !== 'all' || status !== 'all' || year !== 'all' || season !== 'all' || tagFilter !== 'all' || search) && <button type="button" className="text-button" onClick={clearFilters}>重置筛选</button>}</div>
+      {libraryInfo && <SavedViews key={`${libraryInfo.libraryId}:${libraryInfo.generation}`} info={libraryInfo} filters={{ category, status, year, season, search, tagFilter, sort }} onApply={filters => patchFilter({ ...emptyLibraryView(sort), ...filters })} />}
+      <div className="collection-result"><span>显示 <strong>{filtered.length}</strong> 部作品{filtered.length !== works.length && ` / 共 ${works.length} 部`}</span><div className="organize-row-actions">{(category !== 'all' || status !== 'all' || year !== 'all' || season !== 'all' || tagFilter !== 'all' || search) && <button type="button" className="text-button" onClick={clearFilters}>重置筛选</button>}<button className="btn ghost btn-sm" onClick={() => { setSelecting(!selecting); setSelected(new Set()); }}>{selecting ? '退出多选' : '批量整理'}</button></div></div>
+      {selecting && <div className="batch-toolbar glass" role="region" aria-label="批量整理工具栏"><strong>已选 {selected.size} 部</strong><span className="dim">单次最多 1000 部</span><button className="btn ghost btn-sm" onClick={() => setSelected(new Set(visibleWorks.slice(0, 1000).map(w => w.id)))}>选择当前已加载</button><button className="btn ghost btn-sm" onClick={() => setSelected(new Set())}>清空选择</button><button className="btn primary btn-sm" disabled={!selected.size || !libraryInfo} onClick={() => setBatchWorks(works.filter(w => selected.has(w.id)))}>修改所选作品</button></div>}
 
       {works.length === 0 ? (
         <EmptyState icon={<Icon name="library" size={28} />} title={error ? '作品库暂时无法显示' : '还没有任何作品'} desc={error ? '请重试加载，或在设置中检查资料库位置。' : '点击「添加作品」录入第一部，或载入示例数据快速体验'}>
@@ -288,14 +302,16 @@ export default function HomePage() {
               <div
                 key={w.id}
                 data-work-id={w.id}
-                className="list-card glass"
+                className={`list-card glass ${selecting && selected.has(w.id) ? 'is-selected' : ''}`}
                 role="button"
+                aria-pressed={selecting ? selected.has(w.id) : undefined}
                 tabIndex={0}
-                onClick={() => openWork(w.id)}
+                onClick={() => selecting ? toggleSelected(w.id) : openWork(w.id)}
                 onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openWork(w.id); }
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (selecting) toggleSelected(w.id); else openWork(w.id); }
                 }}
               >
+                {selecting && <label className="work-select" onClick={e => e.stopPropagation()}><input type="checkbox" checked={selected.has(w.id)} onChange={() => toggleSelected(w.id)} aria-label={`选择《${w.title}》`} /></label>}
                 <div className="list-cover">
                   <CoverImage src={w.cover_path} fallbackUrl={w.cover_url} category={w.category} title={w.title} className="cover-img" />
                 </div>
@@ -321,7 +337,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="btn ghost btn-sm"
-                      aria-label={`为《${w.title}》增加进度`} disabled={w.total_count != null && (w.current_count ?? 0) >= w.total_count}
+                      aria-label={`为《${w.title}》增加进度`} disabled={selecting || (w.total_count != null && (w.current_count ?? 0) >= w.total_count)}
                       onClick={(e) => {
                         e.stopPropagation();
                         void bump(w);
@@ -344,14 +360,16 @@ export default function HomePage() {
               <div
                 key={w.id}
                 data-work-id={w.id}
-                className="work-card glass"
+                className={`work-card glass ${selecting && selected.has(w.id) ? 'is-selected' : ''}`}
                 role="button"
+                aria-pressed={selecting ? selected.has(w.id) : undefined}
                 tabIndex={0}
-                onClick={() => openWork(w.id)}
+                onClick={() => selecting ? toggleSelected(w.id) : openWork(w.id)}
                 onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openWork(w.id); }
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (selecting) toggleSelected(w.id); else openWork(w.id); }
                 }}
               >
+                {selecting && <label className="work-select" onClick={e => e.stopPropagation()}><input type="checkbox" checked={selected.has(w.id)} onChange={() => toggleSelected(w.id)} aria-label={`选择《${w.title}》`} /></label>}
                 <div className="work-cover">
                   <CoverImage src={w.cover_path} fallbackUrl={w.cover_url} category={w.category} title={w.title} className="cover-img" />
                   <span className="status-pill" style={{ background: STATUS_COLORS[w.status] }}>
@@ -366,7 +384,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="quick-plus"
-                      title="进度 +1" aria-label={`为《${w.title}》增加进度`} disabled={w.total_count != null && (w.current_count ?? 0) >= w.total_count}
+                      title="进度 +1" aria-label={`为《${w.title}》增加进度`} disabled={selecting || (w.total_count != null && (w.current_count ?? 0) >= w.total_count)}
                       onClick={(e) => {
                         e.stopPropagation();
                         void bump(w);
@@ -393,6 +411,8 @@ export default function HomePage() {
         </div>
       )}
       {filtered.length > visibleWorks.length && <div className="library-load-more"><span>已加载 {visibleWorks.length} / {filtered.length} 部作品</span><button type="button" className="btn ghost" onClick={() => setView(current => ({ ...current, visible: current.visible + LIBRARY_BATCH }))}>继续加载 {Math.min(LIBRARY_BATCH, filtered.length - visibleWorks.length)} 部</button></div>}
+      {recoveryOpen && <RecoveryDialog onClose={() => setRecoveryOpen(false)} />}
+      {batchWorks && libraryInfo && <BatchEditDialog works={batchWorks} info={libraryInfo} onClose={() => setBatchWorks(null)} onSaved={() => { setBatchWorks(null); setSelected(new Set()); setSelecting(false); }} />}
     </div>
   );
 }

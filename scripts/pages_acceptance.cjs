@@ -36,7 +36,7 @@ async function wait(fn, label, timeout = 20000) {
   };
   const storage = (operation, args = {}) => evaluate(`window.__TAURI_INTERNALS__.invoke('storage_command',${JSON.stringify({ operation, args })})`);
   const click = text => evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b||b.disabled)return false;b.click();return true;})()`);
-  const input = (selector, value, tag = 'input') => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('Missing control');Object.getOwnPropertyDescriptor(${tag === 'select' ? 'HTMLSelectElement' : 'HTMLInputElement'}.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('${tag === 'select' ? 'change' : 'input'}',{bubbles:true}));})()`);
+  const input = (selector, value, tag = 'input') => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('Missing control');const type=el.tagName==='SELECT'?HTMLSelectElement:el.tagName==='TEXTAREA'?HTMLTextAreaElement:HTMLInputElement;Object.getOwnPropertyDescriptor(type.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`);
   const route = async (url, selector) => {
     await evaluate(`location.hash=${JSON.stringify(`#${url}`)};window.scrollTo(0,0)`);
     await wait(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`), url);
@@ -118,7 +118,7 @@ async function wait(fn, label, timeout = 20000) {
   record('long detail text, expanded synopsis and grouped editor');
 
   const detail = originals.find(w => w.category === 'anime' && w.cover_path) || originals[0];
-  const pages = [ ['home','/','.work-card'], ['calendar','/calendar','.cal-col'], ['activity','/activity','.activity-item'], ['stats','/stats','.stats-grid'], ['import','/import','.import-source-card'], ['detail',`/work/${detail.id}`,'.detail-card'] ];
+  const pages = [ ['home','/','.work-card'], ['calendar','/calendar','.cal-col'], ['activity','/activity','.activity-item'], ['stats','/stats','.stats-grid'], ['import','/import','.import-source-card'], ['detail',`/work/${detail.id}`,'.detail-card'], ['series','/series','.series-page'] ];
   for (const theme of ['light','dark']) {
     const width = theme === 'light' ? 1280 : 960;
     await send('Emulation.setDeviceMetricsOverride', { width, height: theme === 'light' ? 840 : 720, deviceScaleFactor: 1, mobile: false });
@@ -148,7 +148,7 @@ async function wait(fn, label, timeout = 20000) {
   await route('/activity','.activity-item');
   const action = await evaluate("document.querySelectorAll('.activity-filters button')[1].textContent");
   await evaluate("document.querySelectorAll('.activity-filters button')[1].click()");
-  assert.ok(await evaluate("new Set([...document.querySelectorAll('.activity-action')].map(e=>e.textContent)).size===1"));
+  await wait(()=>evaluate("new Set([...document.querySelectorAll('.activity-action')].map(e=>e.textContent)).size===1"),'server-filtered activity');
   record(`activity filter: ${action}`);
 
   await route('/import','.import-source-card');
@@ -192,6 +192,9 @@ async function wait(fn, label, timeout = 20000) {
   assert.ok(originals.every(w=>after.some(a=>a.id===w.id && a.title===w.title)));
   report.reliability = await require('./reliability_checks.cjs')({evaluate, send, storage, click, input, route, capture, wait, sleep, config, qaId, originals});
   report.libraryWorkflow = await require('./library_workflow_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
+  report.organization = await require('./organization_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
+  report.tracking = await require('./tracking_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
+  report.modalPosition = await require('./modal_position_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
   const originalsAfterWorkflows=await storage('list_works');
   assert.ok(originals.every(w=>originalsAfterWorkflows.some(a=>a.id===w.id&&a.title===w.title)));
   // All original IDs/titles were checked above. Only clear the private, disposable QA fixture.
@@ -206,7 +209,7 @@ async function wait(fn, label, timeout = 20000) {
   assert.equal(await evaluate("document.querySelectorAll('.chart-empty').length"),5);
   await capture('stats-empty-dark-960');
   await route('/activity', '.empty');
-  assert.ok(await evaluate("document.body.innerText.includes('还没有任何动态')"));
+  assert.ok(await evaluate("document.body.innerText.includes('没有符合条件的动态')"));
   record('empty library, zero-data statistics and activity states');
   assert.deepEqual(exceptions, []);
   report.passed = true; report.uncaughtExceptions = exceptions; report.originalWorkIdsAndTitlesPreservedBeforeEmptyFixture = true;

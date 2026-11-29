@@ -8,6 +8,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -20,7 +21,9 @@ assert directory.resolve().parent == qa.DIRECTORY
 if directory.exists():
     directory.rename(qa.DIRECTORY / f'retained-review-{time.time_ns()}')
 directory.mkdir()
-binary = ROOT / 'src-tauri/target/release/acg-tracker.exe'
+binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'src-tauri/target/release/acg-tracker.exe'
+if len(sys.argv) > 1:
+    assert binary.is_relative_to(qa.DIRECTORY), 'Use an archived binary belonging to this private QA case'
 assert CASE['identifier'].encode() in binary.read_bytes(), 'Build the matching QA configuration first'
 executable = directory / f"{CASE['binaryName']}.exe"
 shutil.copy2(binary, executable)

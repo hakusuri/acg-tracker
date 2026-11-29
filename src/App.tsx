@@ -15,6 +15,9 @@ import SettingsPage from './pages/SettingsPage';
 import StatsPage from './pages/StatsPage';
 import TimelinePage from './pages/TimelinePage';
 import HealthPage from './pages/HealthPage';
+import SeriesPage from './pages/SeriesPage';
+import './organize.css';
+import './tracking.css';
 
 function TopBar() {
   const navigate = useNavigate();
@@ -41,6 +44,7 @@ function TopBar() {
           <NavLink to="/calendar" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             日历
           </NavLink>
+          <NavLink to="/series" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>系列</NavLink>
           <NavLink to="/activity" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             动态
           </NavLink>
@@ -125,6 +129,8 @@ function AppInner() {
           <Route path="/import" element={<ImportPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/health" element={<HealthPage />} />
+          <Route path="/series" element={<SeriesPage />} />
+          <Route path="/series/:id" element={<SeriesPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

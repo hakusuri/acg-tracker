@@ -1,0 +1,41 @@
+/* Library organization controls share the existing light/dark theme tokens. */
+.saved-views-bar, .saved-views-label, .batch-toolbar, .organize-row-actions {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.saved-views-bar { margin: 14px 0; }
+.saved-views-label { font-size: 13px; font-weight: 600; }
+.saved-views-label select { max-width: min(320px, 70vw); }
+.batch-toolbar { padding: 14px 18px; margin-bottom: 16px; border-radius: var(--radius-md); }
+.batch-toolbar .btn.primary { margin-left: auto; }
+.work-card.is-selected, .list-card.is-selected { outline: 3px solid #6f9bff; outline-offset: -2px; }
+.list-card { position: relative; }
+.work-select { position: absolute; top: 10px; left: 10px; z-index: 3; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--glass-bg-strong); box-shadow: var(--shadow); cursor: pointer; }
+.work-select input { width: 19px; height: 19px; accent-color: #497bd8; cursor: pointer; }
+.list-card:has(.work-select) { padding-left: 50px; }
+.list-card .work-select { top: 50%; transform: translateY(-50%); }
+.recovery-content, .batch-content, .saved-views-content { padding: 0 24px 20px; }
+.recovery-content > p, .batch-content > p, .saved-views-content > p { line-height: 1.7; }
+.recovery-list { display: grid; gap: 10px; margin: 16px 0; }
+.recovery-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px; border: 1px solid var(--glass-border); border-radius: var(--radius-md); }
+.recovery-row > div:first-child { min-width: 0; flex: 1; }
+.recovery-row strong { overflow-wrap: anywhere; }
+.recovery-row small { display: block; margin-top: 5px; }
+.organize-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.organize-fields label, .saved-view-create label, .activity-search label { display: grid; gap: 8px; min-width: 0; font-size: 13px; }
+.organize-fields .input, .organize-fields .select, .activity-search .input { width: 100%; min-width: 0; box-sizing: border-box; }
+.batch-titles { padding-left: 24px; max-height: 230px; overflow-y: auto; line-height: 1.8; overflow-wrap: anywhere; }
+.batch-preview dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; }
+.batch-preview dd { margin: 0; overflow-wrap: anywhere; }
+.saved-view-create { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.saved-view-create label { flex: 1; min-width: 180px; }
+.activity-search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 18px; border-radius: var(--radius-md); margin-bottom: 16px; }
+.activity-search label:first-child { flex: 1; min-width: 200px; }
+@media (max-width: 700px) {
+  .organize-fields { grid-template-columns: 1fr; }
+  .saved-views-bar { align-items: stretch; }
+  .saved-views-label { width: 100%; }
+  .recovery-content, .batch-content, .saved-views-content { padding: 0 16px 16px; }
+  .activity-search label { flex: 1; min-width: 130px; }
+  .activity-search label:first-child { flex-basis: 100%; }
+  .batch-toolbar .btn.primary { margin-left: 0; }
+}

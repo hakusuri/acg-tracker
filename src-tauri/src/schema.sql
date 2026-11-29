@@ -1,3 +1,16 @@
+-- Additive v2 tables; existing works and legacy columns remain intact.
+CREATE TABLE IF NOT EXISTS work_trash (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER NOT NULL,
+  title TEXT NOT NULL, payload TEXT NOT NULL, deleted_at TEXT NOT NULL, restored_at TEXT
+);
+CREATE TABLE IF NOT EXISTS work_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, payload TEXT NOT NULL,
+  created_at TEXT NOT NULL, undone_at TEXT
+);
+CREATE TABLE IF NOT EXISTS saved_views (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  filters TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS works (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
@@ -31,6 +44,48 @@ CREATE TABLE IF NOT EXISTS works (
   playtime_seconds INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS progress_tracks (
+  work_id INTEGER PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('episode','volume','chapter','route')),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS progress_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_id INTEGER NOT NULL REFERENCES progress_tracks(work_id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK(position>0), title TEXT NOT NULL,
+  group_title TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+  completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),
+  completed_at TEXT, completion_source TEXT NOT NULL DEFAULT 'manual' CHECK(completion_source IN ('legacy','manual')),
+  UNIQUE(work_id,position), CHECK(completed=1 OR completed_at IS NULL)
+);
+CREATE TABLE IF NOT EXISTS series_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS series_members (
+  series_id INTEGER NOT NULL REFERENCES series_groups(id) ON DELETE CASCADE,
+  work_id INTEGER NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK(position>0), note TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(series_id,work_id), UNIQUE(series_id,position)
+);
+CREATE TABLE IF NOT EXISTS work_relations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_work_id INTEGER NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  to_work_id INTEGER NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('sequel','adaptation','side_story','fd','related')),
+  note TEXT NOT NULL DEFAULT '', CHECK(from_work_id!=to_work_id),
+  UNIQUE(from_work_id,to_work_id,kind)
+);
+CREATE INDEX IF NOT EXISTS idx_relation_target ON work_relations(to_work_id);
+CREATE INDEX IF NOT EXISTS idx_members_work ON series_members(work_id);
+CREATE TRIGGER IF NOT EXISTS works_detail_consistency BEFORE UPDATE ON works
+WHEN EXISTS(SELECT 1 FROM progress_tracks WHERE work_id=NEW.id) BEGIN
+  SELECT RAISE(ABORT, 'detailed progress summary mismatch') WHERE
+    NEW.category IS NOT OLD.category OR NEW.count_unit IS NOT (SELECT kind FROM progress_tracks WHERE work_id=NEW.id)
+    OR COALESCE(NEW.current_count,0)!=(SELECT COALESCE(SUM(completed),0) FROM progress_items WHERE work_id=NEW.id)
+    OR COALESCE(NEW.total_count,-1)!=(SELECT COUNT(*) FROM progress_items WHERE work_id=NEW.id);
+END;
 CREATE TABLE IF NOT EXISTS activity_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, work_id INTEGER,
   action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
@@ -54,6 +109,7 @@ CREATE INDEX IF NOT EXISTS idx_works_vndb ON works(vndb_id);
 CREATE INDEX IF NOT EXISTS idx_works_mal ON works(mal_id, category);
 CREATE INDEX IF NOT EXISTS idx_works_anilist ON works(anilist_id);
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_activity_cursor ON activity_log(created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_work ON play_sessions(work_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_session_key ON play_sessions(session_key) WHERE session_key IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS works_delete_relations AFTER DELETE ON works BEGIN

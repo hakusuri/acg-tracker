@@ -197,7 +197,7 @@ async fn legacy_duplicate_ids_are_preserved_and_ambiguous_merge_is_rejected() {
 }
 
 #[tokio::test]
-async fn referenced_cover_cannot_be_deleted_until_the_last_reference_is_removed() {
+async fn referenced_cover_cannot_be_deleted_until_live_and_undo_references_are_removed() {
     let f = Fixture::new().await;
     let first = f.insert("First").await;
     let second = f.insert("Second").await;
@@ -229,6 +229,16 @@ async fn referenced_cover_cannot_be_deleted_until_the_last_reference_is_removed(
     )
     .await
     .unwrap();
+    // Removing a visible cover still retains it for undo. A deliberate library clear
+    // removes these recovery references (the production command first makes a backup).
+    assert!(f
+        .call(
+            "delete_asset",
+            json!({"kind":"covers","path":cover.to_string_lossy()})
+        )
+        .await
+        .is_err());
+    f.call("clear_works", json!({})).await.unwrap();
     f.call(
         "delete_asset",
         json!({"kind":"covers","path":cover.to_string_lossy()}),

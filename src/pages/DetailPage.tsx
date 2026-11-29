@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../components/PageHeader';
 import CoverImage from '../components/CoverImage';
 import EmptyState from '../components/EmptyState';
 import GlassModal from '../components/GlassModal';
 import WorkForm from '../components/WorkForm';
+import ProgressPanel from '../components/ProgressPanel';
+import RelationsPanel from '../components/RelationsPanel';
 import { launchGame, openExternal } from '../lib/api';
 import { useAutoTimerState } from '../lib/autoTimer';
 import { CATEGORY_COLORS, CATEGORY_LABELS, progressUnit, SEASON_LABELS, SOURCE_LABELS, STATUS_COLORS, STATUS_LABELS } from '../lib/constants';
@@ -68,32 +70,37 @@ export default function DetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [editSnapshot, setEditSnapshot] = useState<Work | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [sessions, setSessions] = useState<PlaySession[]>([]);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [launchMsg, setLaunchMsg] = useState('');
   const autoState = useAutoTimerState();
   const [nowTs, setNowTs] = useState(Date.now());
+  const request = useRef(0);
 
   const autoStart = work ? (autoState.timers[work.id] ?? null) : null;
 
   const refresh = useCallback(async () => {
+    const token = ++request.current;
     try {
-      const w = await getWork(workId);
+      const [w, sessions, activity] = await Promise.all([getWork(workId), listPlaySessions(workId, 8), listActivityByWork(workId, 5)]);
+      if (token !== request.current) return;
       setWork(w);
       setError('');
-      setSessions(await listPlaySessions(workId, 8));
-      setActivity(await listActivityByWork(workId, 5));
+      setSessions(sessions);
+      setActivity(activity);
     } catch (e) {
-      setError(String(e));
+      if (token === request.current) setError(String(e));
     } finally {
-      setLoading(false);
+      if (token === request.current) setLoading(false);
     }
   }, [workId]);
 
   useEffect(() => {
     setLoading(true);
     void refresh();
-    return onWorksChanged(() => void refresh());
+    const off = onWorksChanged(() => void refresh());
+    return () => { request.current++; off(); };
   }, [refresh]);
 
   // 自动计时进行中时每秒刷新一次已计时长
@@ -105,9 +112,11 @@ export default function DetailPage() {
   }, [autoStart]);
 
   const remove = async () => {
-    if (!work) return;
-    await deleteWork(workId, work);
-    navigate('/');
+    if (!work || deleteBusy) return;
+    setDeleteBusy(true);
+    try { await deleteWork(workId, work); navigate('/'); }
+    catch (e) { setError(`移入回收站失败：${String(e)}`); setConfirmOpen(false); }
+    finally { setDeleteBusy(false); }
   };
 
   const launch = async () => {
@@ -156,6 +165,7 @@ export default function DetailPage() {
           <CoverImage src={work.cover_path} fallbackUrl={work.cover_url} category={work.category} title={work.title} className="cover-img" />
         </div><div className="detail-cover-caption"><span>{CATEGORY_LABELS[work.category]}</span><span>{work.year ?? '年份未知'}</span></div>
           <div className="detail-reading-progress"><span>记录进度<strong>{progressText(work)}</strong></span>{work.total_count != null && work.total_count > 0 && <progress aria-label="作品完成进度" value={Math.min(work.current_count ?? 0, work.total_count)} max={work.total_count} />}</div>
+          <div className="detail-section-links"><button className="text-button" onClick={() => document.getElementById('work-progress')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>查看明细进度 ↓</button><button className="text-button" onClick={() => document.getElementById('work-relations')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>关联与观看顺序 ↓</button></div>
         </aside>
         <div className="detail-main">
           <div className="detail-head">
@@ -164,6 +174,7 @@ export default function DetailPage() {
           </div>
 
           {launchMsg && <div className="msg msg-error">{launchMsg}</div>}
+          {error && <div className="msg msg-error" role="alert">{error}</div>}
 
           <div className="badge-row detail-badges">
             <span className="chip chip-static" style={{ color: categoryColor, borderColor: categoryColor }}>
@@ -324,6 +335,7 @@ export default function DetailPage() {
         </div>
       </div>
 
+      <div className="detail-tracking"><ProgressPanel key={`progress-${work.id}`} work={work} /><RelationsPanel key={`relations-${work.id}`} work={work} /></div>
       <WorkForm
         open={editOpen}
         work={editSnapshot ?? work}
@@ -334,11 +346,11 @@ export default function DetailPage() {
         }}
       />
 
-      <GlassModal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="删除作品">
-        <p className="confirm-text">确定要删除《{work.title}》吗？此操作不可恢复。</p>
+      <GlassModal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="删除作品" dismissible={!deleteBusy}>
+        <p className="confirm-text">将《{work.title}》移入回收站？作品资料、封面引用与游玩记录会保留，可在首页「整理与恢复」中找回。</p>
         <div className="modal-foot">
-          <button className="btn ghost" onClick={() => setConfirmOpen(false)}>取消</button>
-          <button className="btn danger" onClick={() => void remove()}>确认删除</button>
+          <button className="btn ghost" disabled={deleteBusy} onClick={() => setConfirmOpen(false)}>取消</button>
+          <button className="btn danger" disabled={deleteBusy} onClick={() => void remove()}>{deleteBusy ? '正在移入回收站…' : '确认删除'}</button>
         </div>
       </GlassModal>
     </div>

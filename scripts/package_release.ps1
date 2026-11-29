@@ -1,5 +1,6 @@
 param([switch]$Offline,[switch]$LocalNsisTools,[switch]$SkipChecks)
 $ErrorActionPreference='Stop'
+$env:CARGO_INCREMENTAL='0'
 $projectRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Set-Location -LiteralPath $projectRoot
 function Run([string]$Program,[string[]]$Arguments) {

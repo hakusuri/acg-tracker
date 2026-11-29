@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader, { Icon } from '../components/PageHeader';
 import type { IconName } from '../components/PageHeader';
 import EmptyState from '../components/EmptyState';
-import { listActivity, onWorksChanged } from '../lib/db';
+import { getLibraryInfo, onWorksChanged } from '../lib/db';
+import type { LibraryInfo } from '../lib/db';
+import { searchActivity } from '../lib/organize';
+import type { ActivityPage } from '../lib/organize';
 import type { ActivityEntry } from '../types';
 
 const ACTION_LABELS: Record<string, string> = {
@@ -14,6 +17,10 @@ const ACTION_LABELS: Record<string, string> = {
   play: '游玩计时',
   delete: '删除作品',
   import: '导入 / 合并',
+  restore: '恢复作品',
+  undo: '撤销修改',
+  relation: '作品关联',
+  series: '系列整理',
 };
 
 const ACTION_ICONS: Record<string, IconName> = { add: 'add', update: 'edit', progress: 'chart', status: 'refresh', complete: 'check', play: 'clock', delete: 'file', import: 'import' };
@@ -34,24 +41,45 @@ export default function TimelinePage() {
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState('');
+  const [query, setQuery] = useState({ search: '', from: '', to: '' });
+  const [next, setNext] = useState<ActivityPage['next']>(null);
+  const [pageBusy, setPageBusy] = useState(false);
+  const request = useRef(0), info = useRef<LibraryInfo | null>(null);
 
   const [error, setError] = useState('');
   const refresh = useCallback(async () => {
-    try { setEntries(await listActivity(500)); setError(''); }
-    catch (e) { setError(`动态加载失败：${String(e)}`); }
-    finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void refresh(); return onWorksChanged(() => void refresh()); }, [refresh]);
+    const token = ++request.current; setPageBusy(true); setNext(null);
+    try {
+      const current = await getLibraryInfo();
+      const page = await searchActivity(current, { ...query, action: filter });
+      if (token !== request.current) return;
+      info.current = current; setEntries(page.items); setNext(page.next); setError('');
+    }
+    catch (e) { if (token === request.current) { setEntries([]); setError(`动态加载失败：${String(e)}`); } }
+    finally { if (token === request.current) { setLoading(false); setPageBusy(false); } }
+  }, [query, filter]);
+  useEffect(() => { void refresh(); const off = onWorksChanged(() => void refresh()); return () => { request.current++; off(); }; }, [refresh]);
+  const loadMore = async () => {
+    if (!next || !info.current || pageBusy) return;
+    const token = request.current; setPageBusy(true); setError('');
+    try {
+      const page = await searchActivity(info.current, { ...query, action: filter }, next);
+      if (token !== request.current) return;
+      setEntries(old => [...old, ...page.items]); setNext(page.next);
+    } catch (e) { if (token === request.current) setError(`加载更多失败：${String(e)}`); }
+    finally { if (token === request.current) setPageBusy(false); }
+  };
 
   const actions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(Object.keys(ACTION_LABELS));
     for (const e of entries) set.add(e.action);
     return Array.from(set);
   }, [entries]);
 
   const shown = useMemo(
-    () => (filter === 'all' ? entries : entries.filter((e) => e.action === filter)),
-    [entries, filter],
+    () => entries,
+    [entries],
   );
 
   const groups = useMemo(() => {
@@ -69,18 +97,26 @@ export default function TimelinePage() {
 
   return (
     <div className="page workspace-page timeline-page">
-      <PageHeader icon="activity" title="记录动态" description="从加入作品到看完最后一集，记录每一次进展。"><span className="page-counter">最近 {entries.length} 条记录</span></PageHeader>
+      <PageHeader icon="activity" title="记录动态" description="搜索全部历史，回顾每一次观看、阅读和游玩。"><span className="page-counter">已显示 {entries.length} 条记录{next ? ' · 可继续加载' : ''}</span></PageHeader>
+
+      <form className="activity-search glass" onSubmit={e => { e.preventDefault(); setQuery({ search, from, to }); }}>
+        <label>作品／动态关键词<input className="input" aria-label="动态关键词" value={search} maxLength={1000} onChange={e => setSearch(e.target.value)} placeholder="搜索作品名称或记录内容" /></label>
+        <label>开始日期<input className="input" type="date" aria-label="动态开始日期" value={from} onChange={e => setFrom(e.target.value)} /></label>
+        <label>结束日期<input className="input" type="date" aria-label="动态结束日期" value={to} onChange={e => setTo(e.target.value)} /></label>
+        <button className="btn primary" type="submit" disabled={pageBusy}>搜索全部历史</button>
+        <button className="btn ghost" type="button" onClick={() => { setSearch(''); setFrom(''); setTo(''); setFilter('all'); setQuery({ search: '', from: '', to: '' }); }}>重置</button>
+      </form>
 
       {error && <div className="msg msg-error" role="alert">{error}<button className="btn ghost btn-sm" onClick={() => void refresh()}>重试</button></div>}
       {actions.length > 0 && (
         <div className="filter-bar glass activity-filters">
           <div className="filter-group">
             <button type="button" className={`chip ${filter === 'all' ? 'active' : ''}`} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
-              全部<span className="filter-count">{entries.length}</span>
+              全部
             </button>
             {actions.map((a) => (
               <button key={a} type="button" className={`chip ${filter === a ? 'active' : ''}`} aria-pressed={filter === a} onClick={() => setFilter(a)}>
-                <Icon name={ACTION_ICONS[a] ?? 'activity'} size={15} />{ACTION_LABELS[a] ?? a}<span className="filter-count">{entries.filter(e => e.action === a).length}</span>
+                <Icon name={ACTION_ICONS[a] ?? 'activity'} size={15} />{ACTION_LABELS[a] ?? a}
               </button>
             ))}
           </div>
@@ -88,7 +124,7 @@ export default function TimelinePage() {
       )}
 
       {entries.length === 0 ? (
-        <EmptyState icon={<Icon name="activity" size={28} />} title={error ? '动态暂时无法显示' : '还没有任何动态'} desc="添加作品、更新进度或开始计时后，这里会显示操作记录" />
+        <EmptyState icon={<Icon name="activity" size={28} />} title={error ? '动态暂时无法显示' : pageBusy ? '正在搜索…' : '没有符合条件的动态'} desc="试试调整关键词、日期范围或记录类型" />
       ) : shown.length === 0 ? (
         <EmptyState icon={<Icon name="search" size={28} />} title="该分类下暂无动态" desc="试试切换其他分类" />
       ) : (
@@ -114,6 +150,7 @@ export default function TimelinePage() {
           ))}
         </div>
       )}
+      {next && <div className="library-load-more"><span>已显示 {entries.length} 条记录</span><button className="btn ghost" disabled={pageBusy} onClick={() => void loadMore()}>{pageBusy ? '正在加载…' : '加载更早记录'}</button></div>}
     </div>
   );
 }

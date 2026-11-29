@@ -348,6 +348,7 @@ export default function WorkForm({ open, work, prefill, onClose, onSaved }: Prop
           <label htmlFor={`${formId}-field-2`}>类别</label>
           <select id={`${formId}-field-2`}
             className="select"
+            disabled={!!work?.progress_detail}
             value={form.category}
             onChange={(e) => {
               const category = e.target.value as Category;
@@ -402,12 +403,13 @@ export default function WorkForm({ open, work, prefill, onClose, onSaved }: Prop
 
         <div className="field">
           <label htmlFor={`${formId}-field-8`}>{form.count_unit === 'chapter' ? '总话数' : progressHint[form.category].split(' / ')[1]}</label>
-          <input id={`${formId}-field-8`} className="input" type="number" min={0} value={form.total_count ?? ''} onChange={setInt('total_count')} placeholder="如 24" />
+          <input id={`${formId}-field-8`} className="input" type="number" min={0} disabled={!!work?.progress_detail} value={form.total_count ?? ''} onChange={setInt('total_count')} placeholder="如 24" />
+          {!!work?.progress_detail && <small className="dim">数量与类别由详情页的进度清单管理。</small>}
         </div>
 
         <div className="field">
           <label htmlFor={`${formId}-field-9`}>{form.count_unit === 'chapter' ? '已读话数' : progressHint[form.category].split(' / ')[0]}</label>
-          <input id={`${formId}-field-9`} className="input" type="number" min={0} value={form.current_count ?? ''} onChange={setInt('current_count')} placeholder="如 12" />
+          <input id={`${formId}-field-9`} className="input" type="number" min={0} disabled={!!work?.progress_detail} value={form.current_count ?? ''} onChange={setInt('current_count')} placeholder="如 12" />
         </div>
 
         <div className="field">

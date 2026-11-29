@@ -1,8 +1,25 @@
-import { useEffect, useId, useRef } from 'react';
+import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 const modalStack: HTMLElement[] = [];
 let originalOverflow = '';
+
+function splitContent(children: ReactNode): { content: ReactNode[]; footer: ReactNode[] } {
+  const content: ReactNode[] = [], footer: ReactNode[] = [];
+  const collect = (nodes: ReactNode, prefix = '') => Children.toArray(nodes).forEach(child => {
+    if (isValidElement<{ children?: ReactNode; className?: string }>(child)) {
+      if (child.type === Fragment) { collect(child.props.children, `${prefix}${child.key}:`); return; }
+      const keyed = cloneElement(child, { key: `${prefix}${child.key}` });
+      if (typeof child.type === 'string' && child.props.className?.split(/\s+/).includes('modal-foot')) footer.push(keyed);
+      else content.push(keyed);
+      return;
+    }
+    content.push(child);
+  });
+  collect(children);
+  return { content, footer };
+}
 
 interface Props {
   open: boolean;
@@ -27,7 +44,7 @@ export default function GlassModal({ open, onClose, title, children, wide, dismi
     if (!modalStack.length) { originalOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; }
     modalStack.push(modal);
     const controls = () => [...modal.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])')].filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0);
-    (modal.querySelector<HTMLElement>('[autofocus]') || controls()[0] || modal).focus();
+    (modal.querySelector<HTMLElement>('[autofocus]') || controls()[0] || modal).focus({ preventScroll: true });
     const keydown = (event: KeyboardEvent) => {
       if (modalStack[modalStack.length - 1] !== modal) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (dismissRef.current) closeRef.current(); }
@@ -49,11 +66,12 @@ export default function GlassModal({ open, onClose, title, children, wide, dismi
       document.removeEventListener('keydown', keydown, true);
       document.removeEventListener('focusin', focusin);
       if (!modalStack.length) document.body.style.overflow = originalOverflow;
-      if (previous?.isConnected) previous.focus();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, [open]);
   if (!open) return null;
-  return (
+  const { content, footer } = splitContent(children);
+  return createPortal(
     <div
       className="modal-overlay"
       onMouseDown={(e) => {
@@ -67,8 +85,9 @@ export default function GlassModal({ open, onClose, title, children, wide, dismi
             ×
           </button>
         </div>
-        <div className="modal-body">{children}</div>
+        <div className="modal-body">{content}</div>
+        {footer.length > 0 && <div className="modal-footer-region">{footer}</div>}
       </div>
-    </div>
+    </div>, document.body
   );
 }

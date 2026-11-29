@@ -585,12 +585,16 @@ select option {
   -webkit-backdrop-filter: blur(6px);
   animation: fadeIn 0.16s ease;
   padding: 24px;
+  box-sizing: border-box;
+  height: 100dvh;
 }
 
 .modal {
   width: min(640px, 100%);
-  max-height: 88vh;
-  overflow-y: auto;
+  max-height: min(88vh, calc(100dvh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--glass-bg-strong);
   animation: popIn 0.2s ease;
 }
@@ -611,6 +615,7 @@ select option {
 }
 
 .modal-head {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -625,7 +630,18 @@ select option {
 
 .modal-body {
   padding: 20px 22px 22px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
+
+.modal-footer-region {
+  flex-shrink: 0;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+}
+.modal-footer-region .modal-foot { padding: 0; flex-wrap: wrap; }
 
 .modal-foot {
   display: flex;
@@ -1335,9 +1351,9 @@ td {
 .settings-content .setting-control > .select { min-width: 145px; }
 .settings-content .setting-control > .input { width: 220px; }
 .settings-content .btn { font-size: 12px; white-space: nowrap; }
-.settings-page .modal-body table { width: 100%; border-collapse: collapse; margin: 16px 0; }
-.settings-page .modal-body th, .settings-page .modal-body td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--glass-border); font-size: 13px; }
-.settings-page .modal-body th { color: var(--text-dim); font-weight: 500; }
+.modal-body table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+.modal-body th, .modal-body td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--glass-border); font-size: 13px; }
+.modal-body th { color: var(--text-dim); font-weight: 500; }
 .settings-nav-item:focus-visible, .backup-mode-option:focus-within, .settings-disclosure summary:focus-visible, .settings-danger-zone > summary:focus-visible { outline: 2px solid #859af5; outline-offset: 3px; }
 @media (max-width: 1100px) {
   .settings-layout { grid-template-columns: 188px minmax(0, 1fr); gap: 20px; }

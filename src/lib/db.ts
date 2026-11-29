@@ -21,7 +21,7 @@ export const listActivityByWork = (workId: number, limit = 10) => storage<Activi
 export const listPlaySessions = (workId: number, limit = 10) => storage<PlaySession[]>('list_sessions', { workId, limit });
 
 export function workToInput(w: Work): WorkInput {
-  const { id: _id, created_at: _created, updated_at: _updated, ...input } = w;
+  const { id: _id, created_at: _created, updated_at: _updated, progress_detail: _detail, ...input } = w;
   return input;
 }
 export async function insertWork(input: WorkInput): Promise<number> {
@@ -38,7 +38,7 @@ export async function incrementProgress(id: number, original: Pick<Work, 'librar
   await storage('increment_progress', { id, expectedLibraryId: original.library_id, expectedGeneration: original.library_generation }); emitWorksChanged();
 }
 export async function deleteWork(id: number, original: Work): Promise<void> {
-  await storage('delete_work', { id, expectedLibraryId: original.library_id, expectedGeneration: original.library_generation }); emitWorksChanged();
+  await storage('delete_work', { id, expectedRevision: original.revision, expectedLibraryId: original.library_id, expectedGeneration: original.library_generation }); emitWorksChanged();
 }
 export async function clearWorks(context: LibraryInfo): Promise<void> {
   await storage('clear_works', { expectedLibraryId: context.libraryId, expectedGeneration: context.generation }); emitWorksChanged();

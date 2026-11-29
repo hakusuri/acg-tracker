@@ -15,12 +15,19 @@ use std::{
 use tauri::Manager;
 mod backup;
 mod health;
+mod organize;
+#[cfg(test)]
+mod organize_tests;
+mod progress;
 mod read_models;
+mod series;
+#[cfg(test)]
+mod tracking_tests;
 #[cfg(test)]
 mod workflow_tests;
 
 type Result<T> = std::result::Result<T, String>;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 3;
 const TEXT_FIELDS: &[&str] = &[
     "synopsis",
     "tags",
@@ -515,6 +522,15 @@ async fn migrate(base: &Path, pool: &SqlitePool) -> Result<()> {
             .execute(&mut *tx)
             .await
             .map_err(error)?;
+    }
+    let trash_columns = query(&mut tx, "PRAGMA table_info(work_trash)", &[]).await?;
+    if !trash_columns.is_empty() && !trash_columns.iter().any(|c| c["name"] == "restored_at") {
+        execute(
+            &mut tx,
+            "ALTER TABLE work_trash ADD COLUMN restored_at TEXT",
+            &[],
+        )
+        .await?;
     }
     sqlx::Executor::execute(&mut *tx, include_str!("schema.sql"))
         .await
@@ -1060,6 +1076,7 @@ async fn prepare_work_update(
         base,
         materialize && patch.contains_key("cover_path"),
     )?;
+    progress::guard_summary_update(conn, id, &old, &normalized).await?;
     let identity_changed = ["bangumi_id", "vndb_id", "mal_id", "anilist_id"]
         .iter()
         .any(|key| {
@@ -1681,6 +1698,32 @@ async fn dispatch(
         return Err("资料库已切换，旧页面操作未写入，请在当前资料库重试".into());
     }
     match operation {
+        "get_progress"
+        | "init_progress"
+        | "update_progress_item"
+        | "add_progress_item"
+        | "delete_progress_item"
+        | "move_progress_item"
+        | "fill_progress" => {
+            progress::dispatch(conn, operation, args, &library_id, generation).await
+        }
+        "get_relations"
+        | "add_relation"
+        | "delete_relation"
+        | "list_series"
+        | "get_series"
+        | "save_series"
+        | "delete_series"
+        | "add_series_member"
+        | "update_series_member"
+        | "remove_series_member"
+        | "move_series_member" => {
+            series::dispatch(conn, operation, args, base, &library_id, generation).await
+        }
+        "list_trash" | "restore_work" | "list_changes" | "undo_change" | "batch_update"
+        | "list_saved_views" | "save_view" | "delete_view" | "search_activity" => {
+            organize::dispatch(conn, operation, args, base).await
+        }
         "info" => {
             let id: String =
                 sqlx::query_scalar("SELECT value FROM library_meta WHERE key='library_id'")
@@ -1721,7 +1764,7 @@ async fn dispatch(
         "get_work" => {
             let rows = query(
                 conn,
-                "SELECT * FROM works WHERE id=?",
+                "SELECT *,EXISTS(SELECT 1 FROM progress_tracks WHERE work_id=works.id) AS progress_detail FROM works WHERE id=?",
                 &[json!(integer(args, "id")?)],
             )
             .await?;
@@ -1805,7 +1848,7 @@ async fn dispatch(
             let references = query(
                 conn,
                 if kind == "covers" {
-                    "SELECT cover_path AS path FROM works"
+                    "SELECT cover_path AS path FROM works UNION ALL SELECT json_extract(payload,'$.work.cover_path') FROM work_trash UNION ALL SELECT json_extract(j.value,'$.before.cover_path') FROM work_changes c,json_each(c.payload) j WHERE c.undone_at IS NULL"
                 } else {
                     "SELECT value AS path FROM settings WHERE key='background_image'"
                 },
@@ -1828,7 +1871,7 @@ async fn dispatch(
             if !directory.exists() {
                 return Ok(json!(0));
             }
-            let works = query(conn, "SELECT cover_path FROM works", &[]).await?;
+            let works = query(conn, organize::COVER_REFERENCES, &[]).await?;
             let referenced: std::collections::HashSet<_> = works
                 .iter()
                 .map(|w| {
@@ -1872,6 +1915,7 @@ async fn dispatch(
             Ok(json!(insert_work(conn, &work).await?))
         }
         "update_work" => {
+            let before = work_by_id(conn, integer(args, "id")?).await?;
             update_work(
                 conn,
                 integer(args, "id")?,
@@ -1880,6 +1924,7 @@ async fn dispatch(
                 base,
             )
             .await?;
+            organize::remember(conn, "编辑作品", &[before]).await?;
             Ok(Value::Null)
         }
         "import_work" => {
@@ -1913,6 +1958,7 @@ async fn dispatch(
         "delete_work" => {
             let id = integer(args, "id")?;
             let work = work_by_id(conn, id).await?;
+            organize::trash(conn, &work, args).await?;
             execute(conn, "DELETE FROM works WHERE id=?", &[json!(id)]).await?;
             activity(
                 conn,
@@ -1924,13 +1970,23 @@ async fn dispatch(
             Ok(Value::Null)
         }
         "clear_works" => {
-            for table in ["active_timers", "play_sessions", "activity_log", "works"] {
+            for table in [
+                "active_timers",
+                "play_sessions",
+                "activity_log",
+                "works",
+                "work_trash",
+                "work_changes",
+            ] {
                 execute(conn, &format!("DELETE FROM {table}"), &[]).await?;
             }
             Ok(Value::Null)
         }
         "increment_progress" => {
             let id = integer(args, "id")?;
+            if progress::enabled(conn, id).await? {
+                return progress::increment(conn, id).await;
+            }
             let work = work_by_id(conn, id).await?;
             execute(conn,"UPDATE works SET current_count=CASE WHEN total_count IS NULL THEN COALESCE(current_count,0)+1 ELSE MIN(total_count,COALESCE(current_count,0)+1) END,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",&[json!(id)]).await?;
             activity(
@@ -1940,6 +1996,7 @@ async fn dispatch(
                 &format!("《{}》进度 +1", work["title"].as_str().unwrap_or("")),
             )
             .await?;
+            organize::remember(conn, "更新进度", &[work]).await?;
             Ok(Value::Null)
         }
         "finish_session" => {
