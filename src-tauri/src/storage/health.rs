@@ -2,7 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 pub(super) async fn scan(app: &tauri::AppHandle, state: &Storage) -> Result<Value> {
-    let (rows, base, library_id, generation, integrity, orphans) = {
+    let (rows, base, library_id, generation, integrity, orphans, graph_issues) = {
         let mut inner = state.inner.lock().await;
         ensure_open(app, &mut inner).await?;
         // A dedicated read-only connection makes this boundary explicit.
@@ -17,6 +17,7 @@ pub(super) async fn scan(app: &tauri::AppHandle, state: &Storage) -> Result<Valu
                 .map_err(error)?;
         let rows=query(&mut tx,"SELECT id,revision,title,category,status,year,season,total_count,current_count,count_unit,rating,my_rating,start_date,end_date,cover_path,cover_url,bangumi_id,vndb_id,mal_id,anilist_id,playtime_minutes FROM works ORDER BY id",&[]).await?;
         let orphans=query(&mut tx,"SELECT 'play_sessions' AS source,COUNT(*) AS value FROM play_sessions p LEFT JOIN works w ON w.id=p.work_id WHERE w.id IS NULL UNION ALL SELECT 'activity_log',COUNT(*) FROM activity_log a LEFT JOIN works w ON w.id=a.work_id WHERE a.work_id IS NOT NULL AND w.id IS NULL",&[]).await?;
+        let graph_issues = health_graph::scan(&mut tx).await?;
         tx.rollback().await.map_err(error)?;
         conn.close().await.map_err(error)?;
         (
@@ -26,14 +27,16 @@ pub(super) async fn scan(app: &tauri::AppHandle, state: &Storage) -> Result<Valu
             inner.generation,
             integrity,
             orphans,
+            graph_issues,
         )
     };
     let checked_generation = generation;
-    let report = tauri::async_runtime::spawn_blocking(move || {
+    let mut report = tauri::async_runtime::spawn_blocking(move || {
         analyze(rows, &base, &library_id, generation, integrity, orphans)
     })
     .await
     .map_err(error)?;
+    health_graph::merge(&mut report, graph_issues);
     let inner = state.inner.lock().await;
     if inner.generation != checked_generation || inner.pool.is_none() {
         return Err("资料库已切换，请重新体检".into());

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader, { Icon } from '../components/PageHeader';
 import CoverImage from '../components/CoverImage';
 import EmptyState from '../components/EmptyState';
@@ -38,6 +38,12 @@ export default function HomePage() {
   const [error, setError] = useState('');
   const [libraryInfo, setLibraryInfo] = useState<LibraryInfo | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get('panel') !== 'recovery') return;
+    setRecoveryOpen(true);
+    const next = new URLSearchParams(params); next.delete('panel'); setParams(next, { replace: true });
+  }, [params, setParams]);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [batchWorks, setBatchWorks] = useState<WorkCard[] | null>(null);

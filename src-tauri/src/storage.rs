@@ -15,6 +15,8 @@ use std::{
 use tauri::Manager;
 mod backup;
 mod health;
+mod health_graph;
+mod json_library;
 mod organize;
 #[cfg(test)]
 mod organize_tests;
@@ -1533,6 +1535,9 @@ pub async fn storage_command(
             | "clear_cover_files"
             | "delete_backup"
             | "apply_repair"
+            | "export_json_library"
+            | "preview_json_library"
+            | "import_json_library"
     ) {
         Some(state.maintenance.lock().await)
     } else {
@@ -1574,6 +1579,14 @@ pub async fn storage_command(
         {
             return Err("资料库已切换，旧页面操作未写入，请在当前资料库重试".into());
         }
+    }
+    match operation.as_str() {
+        "export_json_library" => return json_library::export(&inner.directory).await,
+        "preview_json_library" => {
+            return json_library::preview(&inner.directory, &args["payload"]).await
+        }
+        "import_json_library" => return json_library::import(&inner.directory, &args).await,
+        _ => {}
     }
     if operation == "list_backups" {
         return backup::list(&inner.directory);

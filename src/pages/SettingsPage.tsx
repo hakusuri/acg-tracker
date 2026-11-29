@@ -14,6 +14,8 @@ import type { AppSettings, CloseBehavior, Density, ProxyMode, SortKey, ThemeMode
 import type { BackupInfo, BackupMode, BackupPreview, UpdateCheck } from '../types';
 import { backupPhase, refreshBackupStatus, useBackup } from '../lib/useBackup';
 import pkg from '../../package.json';
+import { exportFullJson, previewFullJson, importFullJson } from '../lib/jsonLibrary';
+import type { JsonPreview } from '../lib/jsonLibrary';
 
 const SORT_LABELS: Record<SortKey, string> = {
   created_desc: '最新添加',
@@ -114,6 +116,8 @@ export default function SettingsPage() {
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [jsonImport, setJsonImport] = useState<{ payload: unknown; preview: JsonPreview; library: LibraryInfo } | null>(null);
+  const [importedJsonPath, setImportedJsonPath] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearLibrary, setClearLibrary] = useState<LibraryInfo | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheck | null>(null);
@@ -154,20 +158,19 @@ export default function SettingsPage() {
     void update({ [key]: value }).catch(e => setMessage(`设置保存失败：${String(e)}`));
   };
 
-  const exportData = async () => {
+  const exportData = async (full = true) => {
     setBusy(true);
     setMessage('');
     try {
-      const payload = await exportRecords();
-      const works = payload.works;
+      const payload = full ? await exportFullJson(await getLibraryInfo()) : await exportRecords();
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
       const path = await save({
-        defaultPath: `acg-tracker-backup-${stamp}.json`,
+        defaultPath: `acg-tracker-${full ? 'library' : 'works'}-${stamp}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
       if (typeof path === 'string') {
         await writeTextFile(path, JSON.stringify(payload, null, 2));
-        setMessage(`已导出 ${works.length} 条作品到 ${path}`);
+        setMessage(`已导出${full ? '完整数据库 JSON（不含图片文件）' : '兼容版作品 JSON'}到 ${path}`);
       }
     } catch (e) {
       setMessage(`导出失败：${String(e)}`);
@@ -220,7 +223,13 @@ export default function SettingsPage() {
       const path = await open({ multiple: false, filters: [{ name: 'JSON', extensions: ['json'] }] });
       if (typeof path !== 'string') return;
       const text = await readTextFile(path);
-      const counts = await importRecords(JSON.parse(text), library);
+      const payload: unknown = JSON.parse(text);
+      if (payload && typeof payload === 'object' && ('kind' in payload || ('version' in payload && payload.version === 3))) {
+        const preview = await previewFullJson(payload, library);
+        setJsonImport({ payload, preview, library });
+        return;
+      }
+      const counts = await importRecords(payload, library);
       setMessage(`导入完成：新增 ${counts.inserted} 条，合并 ${counts.merged} 条，跳过重复 ${counts.skipped} 条`);
       await refresh();
     } catch (e) {
@@ -228,6 +237,20 @@ export default function SettingsPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const confirmJsonImport = async () => {
+    if (!jsonImport || busy) return;
+    setBusy(true); setMessage('');
+    try {
+      const parent = await open({ directory: true, multiple: false, title: '选择新资料库的存放位置（将创建独立子目录）' });
+      if (typeof parent !== 'string') return;
+      const result = await importFullJson(jsonImport.payload, jsonImport.preview, parent, jsonImport.library);
+      setImportedJsonPath(result.directory);
+      setMessage(`完整 JSON 已恢复到 ${result.directory}。当前资料库保留；图片文件需从完整备份复制。`);
+      setJsonImport(null);
+    } catch (e) { setMessage(`完整 JSON 导入失败：${String(e)}`); }
+    finally { setBusy(false); }
   };
 
   const doClear = async () => {
@@ -623,7 +646,9 @@ export default function SettingsPage() {
             <section className="glass settings-section">
               <div className="settings-card-head"><div><h2>导入与导出</h2><p>搬家使用完整资料库；交换作品记录使用 JSON。</p></div></div>
               <SettingRow label="完整资料库" desc="包含数据库、本地封面和背景，可在另一台电脑直接打开"><button className="btn ghost" type="button" onClick={() => void exportFullLibrary()} disabled={busy || backupRunning}>导出完整资料库</button></SettingRow>
-              <SettingRow label="JSON 作品记录" desc="保留作品字段和原始时间；导入时验证并合并重复作品"><div className="setting-btns"><button className="btn ghost" type="button" onClick={() => void exportData()} disabled={busy}>导出 JSON</button><button className="btn ghost" type="button" onClick={() => void importData()} disabled={busy || backupRunning}>导入 JSON</button></div></SettingRow>
+              <SettingRow label="完整数据库 JSON" desc="保留进度明细、系列、关联、历史和回收站；不含图片文件。导入前预览，并恢复到独立资料库"><div className="setting-btns"><button className="btn ghost" type="button" onClick={() => void exportData()} disabled={busy}>导出完整 JSON</button><button className="btn ghost" type="button" onClick={() => void importData()} disabled={busy || backupRunning}>导入 JSON</button></div></SettingRow>
+              <SettingRow label="兼容版作品 JSON" desc="用于旧版或作品交换，仅包含作品字段；旧版 JSON 仍可从上方导入并合并重复作品"><button className="btn ghost" type="button" onClick={() => void exportData(false)} disabled={busy}>导出作品 JSON</button></SettingRow>
+              {importedJsonPath && <SettingRow label="已恢复的独立资料库" desc={importedJsonPath}><button className="btn ghost" disabled={busy || backupRunning} onClick={() => void (async () => { setBusy(true); try { await openLibrary(importedJsonPath); await reload(); await refresh(); setImportedJsonPath(''); setMessage('已打开从完整 JSON 恢复的资料库'); } catch(e) { setMessage(String(e)); } finally { setBusy(false); } })()}>打开恢复的资料库</button></SettingRow>}
               <SettingRow label="CSV 表格" desc="导出作品列表，可在 Excel 中查看和整理"><button className="btn ghost" type="button" onClick={() => void exportCsv()} disabled={busy}>导出 CSV</button></SettingRow>
             </section>
             <details className="glass settings-section settings-danger-zone"><summary>高级操作<span>清空作品记录</span></summary><div className="settings-danger-body"><SettingRow label="清空全部作品" desc="删除作品、关联动态与游玩会话，执行前创建完整安全快照"><button className="btn danger" type="button" onClick={() => void getLibraryInfo().then(library => { setClearLibrary(library); setConfirmClear(true); }).catch(e => setMessage(String(e)))} disabled={busy || backupRunning}>清空全部数据</button></SettingRow></div></details>
@@ -701,6 +726,14 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <GlassModal open={!!jsonImport} onClose={() => setJsonImport(null)} dismissible={!busy} title="预览完整 JSON 导入">
+        <div className="tracking-dialog-content">
+          <p>将在所选位置创建独立子目录，保留当前资料库。作品 ID 与相互关联完整保留，新副本使用独立资料库标识。</p>
+          <p>JSON 不含封面和背景图片文件。跨设备迁移图片请使用完整资料库备份。</p>
+          <table className="json-preview-table"><thead><tr><th>记录类型</th><th>当前库</th><th>导入副本</th></tr></thead><tbody>{jsonImport && Object.entries(jsonImport.preview.counts).map(([name, count]) => <tr key={name}><th>{({works:'作品',settings:'设置',activity_log:'动态',play_sessions:'游玩会话',active_timers:'进行中的计时',progress_tracks:'明细清单',progress_items:'进度明细',series_groups:'系列',series_members:'系列成员',work_relations:'作品关联',work_trash:'回收站与暂存恢复',work_changes:'撤销记录',library_meta:'资料库信息'} as Record<string,string>)[name] || name}</th><td>{jsonImport.preview.currentCounts[name] ?? 0}</td><td>{count}</td></tr>)}</tbody></table>
+        </div>
+        <div className="modal-foot"><button className="btn ghost" disabled={busy} onClick={() => setJsonImport(null)}>取消</button><button className="btn primary" disabled={busy} onClick={() => void confirmJsonImport()}>{busy ? '正在导入…' : '选择位置并导入'}</button></div>
+      </GlassModal>
       <GlassModal open={confirmRestore} onClose={() => setConfirmRestore(false)} title="恢复数据库备份">
         <p className="confirm-text">将用所选备份替换当前作品、设置、动态与游玩会话。</p>
         {preview && <>

@@ -195,6 +195,7 @@ async function wait(fn, label, timeout = 20000) {
   report.organization = await require('./organization_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
   report.tracking = await require('./tracking_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
   report.modalPosition = await require('./modal_position_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
+  report.optimization = await require('./optimization_checks.cjs')({evaluate,send,storage,click,input,route,capture,wait,sleep,config});
   const originalsAfterWorkflows=await storage('list_works');
   assert.ok(originals.every(w=>originalsAfterWorkflows.some(a=>a.id===w.id&&a.title===w.title)));
   // All original IDs/titles were checked above. Only clear the private, disposable QA fixture.

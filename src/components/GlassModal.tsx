@@ -28,9 +28,10 @@ interface Props {
   children: ReactNode;
   wide?: boolean;
   dismissible?: boolean;
+  onCancelRequest?: () => void;
 }
 
-export default function GlassModal({ open, onClose, title, children, wide, dismissible = true }: Props) {
+export default function GlassModal({ open, onClose, title, children, wide, dismissible = true, onCancelRequest }: Props) {
   const titleId = useId();
   const modalRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -74,6 +75,7 @@ export default function GlassModal({ open, onClose, title, children, wide, dismi
   return createPortal(
     <div
       className="modal-overlay"
+      onClickCapture={e => { const button = (e.target as HTMLElement).closest('button[data-modal-cancel]'); if (onCancelRequest && dismissible && button && !(button as HTMLButtonElement).disabled) { e.preventDefault(); e.stopPropagation(); onCancelRequest(); } }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && dismissible) onClose();
       }}

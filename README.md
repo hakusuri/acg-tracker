@@ -35,7 +35,7 @@ npm run tauri build  # 打包 Windows 安装程序（NSIS）
 
 打包产物：
 
-- 安装程序：`src-tauri/target/release/bundle/nsis/ACG Tracker_0.3.9_x64-setup.exe`（完整打包后生成）
+- 安装程序：`src-tauri/target/release/bundle/nsis/ACG Tracker_0.3.10_x64-setup.exe`（完整打包后生成）
 - 便携版：`src-tauri/target/release/acg-tracker.exe`（需系统已安装 WebView2 运行时，Win10/11 一般自带）
 
 以上发布产物同时整理在项目根目录的 outputs/ 文件夹中。
@@ -66,6 +66,8 @@ npm run tauri build  # 打包 Windows 安装程序（NSIS）
 0.3.8 增加分集／分卷／分话／路线明细、作品关联和系列观看顺序，与首页、撤销、回收站和备份衔接；旧库增量迁移至 schema version 3。详见 [明细进度与系列说明](docs/tracking-0.3.8.md)。
 
 0.3.9 修复滚动页面中弹窗偏移与底部按钮无法点击，弹窗固定在视口内、内容单独滚动；构建后自动清理本项目中间产物。详见 [弹窗与构建清理](docs/modal-build-0.3.9.md)。
+
+0.3.10 为明细、系列和关联编辑增加本地草稿与关闭保护；扩展明细／系列／关联／恢复记录的只读健康检查；支持完整数据库 JSON 的预览及独立资料库恢复，同时兼容旧版作品 JSON。详见 [可靠编辑与完整 JSON](docs/reliability-0.3.10.md)。
 
 ## 说明
 
